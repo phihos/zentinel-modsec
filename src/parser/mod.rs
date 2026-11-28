@@ -30,7 +30,7 @@ pub use action::{
 };
 pub use directive::{
     Directive, RuleEngineMode, RuleIdSelector, SecAction, SecMarker, SecRule, UpdateActionById,
-    UpdateTargetById,
+    UpdateTargetById, UpdateTargetByTag,
 };
 pub use lexer::{Lexer, Token, TokenKind};
 pub use operator::{OperatorName, OperatorSpec};
@@ -201,6 +201,7 @@ impl Parser {
                 arguments: lexer.remaining_argument(),
                 location: self.location.clone(),
             })),
+            "secruleupdatetargetbytag" => self.parse_secruleupdatetargetbytag(lexer),
             "secrequestbodyaccess" => self.parse_boolean_directive(lexer, "SecRequestBodyAccess"),
             "secresponsebodyaccess" => self.parse_boolean_directive(lexer, "SecResponseBodyAccess"),
             "include" => self.parse_include(lexer),
@@ -345,29 +346,59 @@ impl Parser {
     fn parse_secruleupdatetargetbyid(&mut self, lexer: &mut Lexer) -> Result<Directive> {
         let ids_str = self.expect_argument(lexer, "SecRuleUpdateTargetById id")?;
         let ids = self.parse_id_selectors(&ids_str, "SecRuleUpdateTargetById")?;
+        let targets = self.parse_target_update(lexer, "SecRuleUpdateTargetById", ids)?;
+        Ok(Directive::SecRuleUpdateTargetById(targets))
+    }
 
-        let targets_str = self.expect_argument(lexer, "SecRuleUpdateTargetById targets")?;
+    /// Parse a SecRuleUpdateTargetByTag directive.
+    ///
+    /// Syntax: `SecRuleUpdateTargetByTag TAG TARGET1[|TARGET2|...] [REPLACED_TARGET]`,
+    /// with the targets of `SecRuleUpdateTargetById`.
+    fn parse_secruleupdatetargetbytag(&mut self, lexer: &mut Lexer) -> Result<Directive> {
+        let tag = self.expect_argument(lexer, "SecRuleUpdateTargetByTag tag")?;
+        if tag.is_empty() {
+            return Err(Error::parse(
+                "SecRuleUpdateTargetByTag requires a tag",
+                self.location.to_string(),
+            ));
+        }
+        let targets = self.parse_target_update(lexer, "SecRuleUpdateTargetByTag", Vec::new())?;
+        Ok(Directive::SecRuleUpdateTargetByTag(UpdateTargetByTag {
+            tag,
+            targets,
+        }))
+    }
+
+    /// Parse the targets and the optional replaced target that follow the
+    /// rule selector of `directive`.
+    fn parse_target_update(
+        &mut self,
+        lexer: &mut Lexer,
+        directive: &str,
+        ids: Vec<RuleIdSelector>,
+    ) -> Result<UpdateTargetById> {
+        let targets_str = self.expect_argument(lexer, &format!("{directive} targets"))?;
         let (additions, exclusions) = variable::parse_update_targets(&targets_str)?;
         if additions.is_empty() && exclusions.is_empty() {
             return Err(Error::parse(
-                "SecRuleUpdateTargetById requires at least one target",
+                format!("{directive} requires at least one target"),
                 self.location.to_string(),
             ));
         }
 
         let replaced = if self.peek_more_arguments(lexer) {
-            Some(self.expect_argument(lexer, "SecRuleUpdateTargetById replaced target")?)
+            Some(self.expect_argument(lexer, &format!("{directive} replaced target"))?)
         } else {
             None
         };
 
-        Ok(Directive::SecRuleUpdateTargetById(UpdateTargetById {
+        Ok(UpdateTargetById {
             ids,
             additions,
             exclusions,
             replaced,
             location: self.location.clone(),
-        }))
+        })
     }
 
     /// Parse a whitespace-separated list of rule IDs and inclusive ID ranges

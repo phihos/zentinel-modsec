@@ -3,7 +3,7 @@
 use crate::actions::{
     execute_actions_without_metadata, rule_metadata, ActionResult, DisruptiveOutcome, RuleMetadata,
 };
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::operators::schema::SchemaOperator;
 use crate::operators::{
     compile_operator, compile_with_dataset, DetectXssWholeNamespaceNamesOperator, NoMatchOperator,
@@ -12,7 +12,7 @@ use crate::operators::{
 use crate::parser::{
     Action, DataAction, Directive, FlowAction, MetadataAction, OperatorName, OperatorSpec, Parser,
     RuleEngineMode as ParserRuleEngineMode, RuleIdSelector, Selection, UpdateTargetById,
-    VariableName, VariableSpec, XmlTarget,
+    UpdateTargetByTag, VariableName, VariableSpec, XmlTarget,
 };
 use crate::transformations::TransformationPipeline;
 
@@ -238,6 +238,13 @@ pub struct CompileOptions {
     /// its whole name is `xmlns` or `xlink`, not when it starts with either
     /// (`xmlns:meta`).
     pub whole_xss_namespace_names: bool,
+    /// Handle target exclusions as Coraza does: a `ctl:ruleRemoveTargetById`
+    /// or `ctl:ruleRemoveTargetByTag` naming a chain also takes the target
+    /// from the links of the chain and may select keys with a regular
+    /// expression, and a `SecRuleUpdateTargetById` or
+    /// `SecRuleUpdateTargetByTag` whose regular expression does not compile
+    /// fails the load.
+    pub coraza_target_exclusions: bool,
 }
 
 impl CompileOptions {
@@ -250,6 +257,7 @@ impl CompileOptions {
         json_schema_only: true,
         case_sensitive_key_regex: true,
         whole_xss_namespace_names: true,
+        coraza_target_exclusions: true,
     };
 }
 
@@ -334,7 +342,7 @@ impl CompiledRuleset {
         // front so removed rules are never compiled; target updates are
         // applied after the compile loop.
         let excluded = excluded_rules(&directives);
-        let mut target_updates: Vec<UpdateTargetById> = Vec::new();
+        let mut target_updates: Vec<TargetUpdate> = Vec::new();
         let mut unresolvable_operands: BTreeMap<String, usize> = BTreeMap::new();
         // A dataset operator reads the records declared before it.
         let mut datasets: HashMap<String, Vec<String>> = HashMap::new();
@@ -485,7 +493,12 @@ impl CompiledRuleset {
                     // Applied after every rule is compiled: the directive may
                     // appear before or after the rule it targets, and CRS
                     // exclusion files are conventionally included last.
-                    target_updates.push(update.clone());
+                    target_updates.push(TargetUpdate::ById(update));
+                }
+                Directive::SecRuleUpdateTargetByTag(update) => {
+                    // Kept in one list with the updates by ID: a later
+                    // directive may replace a target an earlier one added.
+                    target_updates.push(TargetUpdate::ByTag(update));
                 }
                 Directive::SecRuleUpdateActionById(update) => {
                     tracing::warn!(
@@ -509,7 +522,7 @@ impl CompiledRuleset {
             }
         }
 
-        apply_target_updates(&mut ruleset, &target_updates);
+        apply_target_updates(&mut ruleset, &target_updates, options)?;
         ruleset.rules.resolve_skip_targets();
         report_unresolvable_operands(&unresolvable_operands);
 
@@ -679,7 +692,8 @@ fn excluded_rules(directives: &[Directive]) -> Vec<bool> {
     excluded
 }
 
-/// Apply `SecRuleUpdateTargetById` directives to the compiled rules.
+/// Apply `SecRuleUpdateTargetById` and `SecRuleUpdateTargetByTag` directives
+/// to the compiled rules, in the order they were written.
 ///
 /// ModSecurity semantics, as CRS exclusion files rely on them:
 ///
@@ -691,30 +705,56 @@ fn excluded_rules(directives: &[Directive]) -> Vec<bool> {
 /// - `SecRuleUpdateTargetById 942100 "ARGS:foo" "ARGS:bar"` replaces the
 ///   `ARGS:bar` target with `ARGS:foo`.
 ///
-/// The update applies to the rule carrying the ID. For a chained rule that is
-/// the chain starter, matching ModSecurity, which identifies a chain by the
-/// starter's ID.
-fn apply_target_updates(ruleset: &mut CompiledRuleset, updates: &[UpdateTargetById]) {
-    if updates.is_empty() {
-        return;
-    }
+/// The update applies to the rule carrying the ID or the tag. For a chained
+/// rule that is the chain starter, matching ModSecurity, which identifies a
+/// chain by the starter's ID.
+///
+/// A regular expression that does not compile is reported and selects
+/// nothing, or fails the load where the ruleset asks for Coraza's target
+/// exclusions.
+fn apply_target_updates(
+    ruleset: &mut CompiledRuleset,
+    updates: &[TargetUpdate],
+    options: CompileOptions,
+) -> Result<()> {
     for update in updates {
-        let ids: Vec<String> = update.ids.iter().map(|id| format!("{id:?}")).collect();
-        let rule = Some(format!("SecRuleUpdateTargetById {}", ids.join(",")));
-        report_invalid_key_regexes(&update.additions, &rule);
-        for exclusion in &update.exclusions {
-            report_invalid_exclusion(&crate::parser::TargetExclusion::parse(exclusion), &rule);
+        let targets = update.targets();
+        let exclusions: Vec<_> = targets
+            .exclusions
+            .iter()
+            .map(|exclusion| crate::parser::TargetExclusion::parse(exclusion))
+            .collect();
+        let invalid = targets
+            .additions
+            .iter()
+            .filter_map(|addition| match &addition.selection {
+                Some(Selection::Regex(re)) => Some(re),
+                _ => None,
+            })
+            .chain(exclusions.iter().filter_map(|e| e.key_regex()))
+            .find_map(|re| Some((re.as_str(), re.error()?)));
+        if let (Some((expression, error)), true) = (invalid, options.coraza_target_exclusions) {
+            return Err(Error::parse(
+                format!(
+                    "{} selects keys with /{expression}/, which does not compile: {error}",
+                    update.label()
+                ),
+                targets.location.to_string(),
+            ));
+        }
+        let rule = Some(update.label());
+        report_invalid_key_regexes(&targets.additions, &rule);
+        for exclusion in &exclusions {
+            report_invalid_exclusion(exclusion, &rule);
         }
     }
     for rules in ruleset.rules.by_phase.values_mut() {
         for rule in rules.iter_mut() {
-            let Some(numeric) = rule.id.as_ref().and_then(|s| s.parse::<u64>().ok()) else {
-                continue;
-            };
             for update in updates {
-                if !update.ids.iter().any(|selector| selector.matches(numeric)) {
+                if !update.selects(rule) {
                     continue;
                 }
+                let update = update.targets();
                 if let Some(replaced) = &update.replaced {
                     rule.variables
                         .retain(|var| !variable_matches_target(var, replaced));
@@ -729,6 +769,46 @@ fn apply_target_updates(ruleset: &mut CompiledRuleset, updates: &[UpdateTargetBy
                 }
                 rule.variables.extend(update.additions.iter().cloned());
             }
+        }
+    }
+    Ok(())
+}
+
+/// A `SecRuleUpdateTargetById` or `SecRuleUpdateTargetByTag` directive.
+enum TargetUpdate {
+    ById(UpdateTargetById),
+    ByTag(UpdateTargetByTag),
+}
+
+impl TargetUpdate {
+    fn targets(&self) -> &UpdateTargetById {
+        match self {
+            Self::ById(targets) => targets,
+            Self::ByTag(update) => &update.targets,
+        }
+    }
+
+    /// Whether the directive names `rule`: by its ID, or by one of its tags,
+    /// compared exactly as `RuleWithActions::containsTag` compares them.
+    fn selects(&self, rule: &CompiledRule) -> bool {
+        match self {
+            Self::ById(update) => rule
+                .id
+                .as_ref()
+                .and_then(|id| id.parse::<u64>().ok())
+                .is_some_and(|id| update.ids.iter().any(|selector| selector.matches(id))),
+            Self::ByTag(update) => rule.tags().any(|tag| tag == update.tag),
+        }
+    }
+
+    /// The directive and its selector, for a diagnostic.
+    fn label(&self) -> String {
+        match self {
+            Self::ById(update) => {
+                let ids: Vec<String> = update.ids.iter().map(|id| format!("{id:?}")).collect();
+                format!("SecRuleUpdateTargetById {}", ids.join(","))
+            }
+            Self::ByTag(update) => format!("SecRuleUpdateTargetByTag {}", update.tag),
         }
     }
 }

@@ -132,6 +132,9 @@ impl CtlDirective {
                 Some((rule_id, target))
                     if !rule_id.trim().is_empty() && !target.trim().is_empty() =>
                 {
+                    if let Some(reason) = removal_target_error(target.trim()) {
+                        return CtlDirective::unsupported(directive, value, reason);
+                    }
                     CtlDirective::RuleRemoveTargetById {
                         rule_id: rule_id.trim().to_string(),
                         target: target.trim().to_string(),
@@ -155,6 +158,9 @@ impl CtlDirective {
 
             "ruleremovetargetbytag" => match value.split_once(';') {
                 Some((tag, target)) if !tag.trim().is_empty() && !target.trim().is_empty() => {
+                    if let Some(reason) = removal_target_error(target.trim()) {
+                        return CtlDirective::unsupported(directive, value, reason);
+                    }
                     CtlDirective::RuleRemoveTargetByTag {
                         tag: tag.trim().to_string(),
                         target: target.trim().to_string(),
@@ -221,6 +227,25 @@ impl CtlDirective {
     }
 }
 
+/// Why a `ctl:ruleRemoveTargetById` or `ctl:ruleRemoveTargetByTag` naming
+/// `target` can take nothing from a rule, for a target that names no value of
+/// one variable. Said when the rules load: found at the first request, the
+/// exclusion the operator wrote would only be missing.
+fn removal_target_error(target: &str) -> Option<&'static str> {
+    match crate::parser::parse_single_variable(target) {
+        Err(_) => Some("the target to remove is not a variable this engine knows"),
+        Ok(spec) if spec.count_mode => {
+            Some("the target to remove is a count (&), which names no value of a rule")
+        }
+        Ok(spec) => match spec.selection {
+            Some(Selection::Key(key)) if key.contains('|') => {
+                Some("the target to remove must be one variable, not a list")
+            }
+            _ => None,
+        },
+    }
+}
+
 /// Parse `942100`, `942100-942999`, or a comma-separated mix of the two.
 fn parse_id_ranges(value: &str) -> Option<Vec<RuleIdRange>> {
     let mut ranges = Vec::new();
@@ -268,6 +293,9 @@ pub struct TransactionControls {
     /// `ctl:ruleRemoveTargetByTag`. Parsed once for the same reason as
     /// `removed_targets`; the text is kept to recognise a repeat.
     removed_targets_by_tag: Vec<(String, String, VariableSpec)>,
+    /// Whether a removed target may select keys with a regular expression
+    /// (`ARGS:/^token_/`), as Coraza accepts.
+    regex_targets: bool,
     request_body_access: Option<bool>,
     request_body_processor: Option<String>,
     /// Unsupported directives already reported, so a rule that fires on every
@@ -276,6 +304,15 @@ pub struct TransactionControls {
 }
 
 impl TransactionControls {
+    /// The controls of a transaction whose `ctl:ruleRemoveTargetById` and
+    /// `ctl:ruleRemoveTargetByTag` take the keys a regex target finds.
+    pub fn with_regex_targets() -> Self {
+        Self {
+            regex_targets: true,
+            ..Self::default()
+        }
+    }
+
     /// Apply a directive to this transaction.
     ///
     /// Later directives win over earlier ones for single-valued settings;
@@ -425,7 +462,8 @@ impl TransactionControls {
         T: IntoIterator<Item = &'a str> + Clone,
     {
         self.removed_targets_by_tag.iter().any(|(tag, _, target)| {
-            target_matches_resolved(var, target, resolved_name) && has_tag(rule_tags.clone(), tag)
+            target_matches_resolved(var, target, resolved_name, self.regex_targets)
+                && has_tag(rule_tags.clone(), tag)
         })
     }
 
@@ -493,9 +531,9 @@ impl TransactionControls {
         let Some(id) = rule_id else {
             return false;
         };
-        self.removed_targets
-            .iter()
-            .any(|(r, target)| r == id && target_matches_resolved(var, target, resolved_name))
+        self.removed_targets.iter().any(|(r, target)| {
+            r == id && target_matches_resolved(var, target, resolved_name, self.regex_targets)
+        })
     }
 
     /// Whether the request body should be parsed at all.
@@ -521,7 +559,12 @@ fn has_tag<'a>(rule_tags: impl IntoIterator<Item = &'a str>, tag: &str) -> bool 
 /// collection names round-trip: SecLang writes `REQUEST_HEADERS` where the
 /// enum variant renders as `RequestHeaders`, and comparing rendered names
 /// would silently never match.
-fn target_matches_resolved(var: &VariableSpec, target: &VariableSpec, resolved_name: &str) -> bool {
+fn target_matches_resolved(
+    var: &VariableSpec,
+    target: &VariableSpec,
+    resolved_name: &str,
+    regex_targets: bool,
+) -> bool {
     if var.name != target.name {
         return false;
     }
@@ -542,8 +585,14 @@ fn target_matches_resolved(var: &VariableSpec, target: &VariableSpec, resolved_n
             }
         }
         // A regex selection in a ctl: target is not something ModSecurity
-        // accepts here; refuse rather than guess.
-        Some(Selection::Regex(_)) => false,
+        // accepts here; refuse rather than guess, unless the ruleset asked
+        // for Coraza's reading, which takes the keys the expression finds.
+        Some(Selection::Regex(pattern)) => {
+            regex_targets
+                && resolved_name
+                    .split_once(':')
+                    .is_some_and(|(_, key)| pattern.is_match(key))
+        }
     }
 }
 

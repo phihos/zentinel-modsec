@@ -177,8 +177,8 @@ async fn waf(
 
 **Directives:** `SecRule`, `SecAction`, `SecMarker`, `SecRuleEngine`,
 `SecDefaultAction`, `SecRuleRemoveById`, `SecRuleRemoveByTag`,
-`SecRuleRemoveByMsg`, `SecRuleUpdateTargetById`, `SecRequestBodyAccess`,
-`SecResponseBodyAccess`, `SecDataset`, `Include`. Other directives, including
+`SecRuleRemoveByMsg`, `SecRuleUpdateTargetById`, `SecRuleUpdateTargetByTag`,
+`SecRequestBodyAccess`, `SecResponseBodyAccess`, `SecDataset`, `Include`. Other directives, including
 `SecRuleUpdateActionById`, `SecRequestBodyLimit` and `SecResponseBodyLimit`,
 are logged and skipped. `SecRuleUpdateActionById` is applied, as Coraza applies
 it, when the ruleset is compiled with `CompileOptions::coraza_rule_semantics`.

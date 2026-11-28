@@ -196,6 +196,11 @@ impl Transaction {
     pub fn new(ruleset: Arc<CompiledRuleset>, default_status: u16) -> Self {
         let mut request = RequestData::new();
         request.unique_id = generate_unique_id();
+        let controls = if ruleset.options().coraza_target_exclusions {
+            TransactionControls::with_regex_targets()
+        } else {
+            TransactionControls::default()
+        };
         Self {
             ruleset,
             request,
@@ -209,7 +214,7 @@ impl Transaction {
             matched_vars: Vec::new(),
             messages: Records::default(),
             captures: Vec::new(),
-            controls: TransactionControls::default(),
+            controls,
             matched_data: MatchDataLog::default(),
             setvar_effects: Vec::new(),
             record_setvar_effects: false,
@@ -702,7 +707,13 @@ impl Transaction {
                         && !self.controls.has_tag_target_removals(rule.tags())
                 });
             if comparison.is_none() && !plan.is_some_and(|plan| plan.rules_out_rule(&self.widths)) {
-                self.evaluate_rule(rule, plan, &mut matches)?;
+                // Coraza takes a target removed from a chain out of its links
+                // too; ModSecurity compares each link's own id and tags.
+                let removals = match chain_state.chain_start {
+                    Some(start) if self.ruleset.options().coraza_target_exclusions => &rules[start],
+                    _ => rule,
+                };
+                self.evaluate_rule(rule, removals, plan, &mut matches)?;
             }
             let prepared = comparison.and_then(|comparison| comparison.record.as_ref());
             let matched = prepared.is_some() || !matches.is_empty();
@@ -1010,11 +1021,14 @@ impl Transaction {
     ///
     /// Inlined into the loop over a phase's rules: preparing the initial
     /// state at load calls it too, and a second caller would otherwise make
-    /// it a function of its own on the request path.
-    #[inline]
+    /// it a function of its own on the request path. Always, because as a
+    /// hint it stopped being followed once the function had grown.
+    #[inline(always)]
     fn evaluate_rule(
         &self,
         rule: &CompiledRule,
+        // The rule whose id and tags `ctl:` target removals are compared with.
+        removals: &CompiledRule,
         plan: Option<&RulePlan>,
         matches: &mut Vec<RuleMatch>,
     ) -> Result<()> {
@@ -1185,8 +1199,8 @@ impl Transaction {
         // individual targets from this rule for this transaction. Both checks
         // are hoisted so rules with no exclusion -- effectively all of them --
         // pay one comparison rather than a scan per variable.
-        let filter_by_id = self.controls.has_target_removals(rule.id.as_deref());
-        let filter_by_tag = self.controls.has_tag_target_removals(rule.tags());
+        let filter_by_id = self.controls.has_target_removals(removals.id.as_deref());
+        let filter_by_tag = self.controls.has_tag_target_removals(removals.tags());
         let rule_has_removals = filter_by_id || filter_by_tag;
 
         for (position, spec) in rule.variables.iter().enumerate() {
@@ -1199,9 +1213,11 @@ impl Transaction {
             // An exclusion names one variable, so it can only take values of
             // a target with that variable: the others are not filtered.
             let filter_targets = rule_has_removals
-                && self
-                    .controls
-                    .removes_from_variable(rule.id.as_deref(), rule.tags(), spec);
+                && self.controls.removes_from_variable(
+                    removals.id.as_deref(),
+                    removals.tags(),
+                    spec,
+                );
             let mut each = |name: ResolvedName<'_>, value: Cow<'_, str>| {
                 if filter_targets {
                     // Rendered only for a target a `ctl:` exclusion can concern.
@@ -1209,11 +1225,11 @@ impl Transaction {
                     let removed_by_id = filter_by_id
                         && self
                             .controls
-                            .is_target_removed(rule.id.as_deref(), spec, name);
+                            .is_target_removed(removals.id.as_deref(), spec, name);
                     let removed_by_tag = filter_by_tag
                         && self
                             .controls
-                            .is_target_removed_by_tag(rule.tags(), spec, name);
+                            .is_target_removed_by_tag(removals.tags(), spec, name);
                     if removed_by_id || removed_by_tag {
                         return;
                     }

@@ -27,6 +27,9 @@ pub enum Directive {
     SecRuleRemoveByMsg(String),
     /// SecRuleUpdateTargetById directive - update rule targets (CRS exclusions).
     SecRuleUpdateTargetById(UpdateTargetById),
+    /// SecRuleUpdateTargetByTag directive - update the targets of the rules
+    /// carrying this exact tag.
+    SecRuleUpdateTargetByTag(UpdateTargetByTag),
     /// SecRuleUpdateActionById directive - update rule actions.
     SecRuleUpdateActionById(UpdateActionById),
     /// SecRequestBodyAccess directive.
@@ -96,6 +99,17 @@ pub struct UpdateTargetById {
     pub replaced: Option<String>,
     /// Source location for diagnostics.
     pub location: SourceLocation,
+}
+
+/// A parsed `SecRuleUpdateTargetByTag` directive: a target update for every
+/// rule carrying a tag, compared exactly.
+#[derive(Debug, Clone)]
+pub struct UpdateTargetByTag {
+    /// The tag of the rules to update.
+    pub tag: String,
+    /// The update, appended, excluded and replaced as by ID. Its ID selectors
+    /// are empty: the tag selects the rules.
+    pub targets: UpdateTargetById,
 }
 
 /// A SecRule directive.

@@ -66,6 +66,8 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   without a status. `ActionResult::status` carries the named status.
 - Skip impossible phrase searches on short ASCII targets and recognize dotted argument names when ruling out phrase and regex matches.
 - `t:urlDecodeUni` copies only the `%u` of an invalid or truncated `%uXXXX` escape and goes on decoding at the character after it, as v3 does. It copied up to four characters after the `%u` as they were, so a `+` or a valid escape among them stayed encoded.
+- `SecRuleUpdateTargetByTag` is implemented: it appends, excludes or replaces targets of every rule carrying the tag, compared exactly, and is applied in directive order with `SecRuleUpdateTargetById`. It was skipped as an unknown directive.
+- A `ctl:ruleRemoveTargetById` or `ctl:ruleRemoveTargetByTag` whose target is no known variable, a count (`&ARGS`) or a list (`ARGS:a|ARGS:b`) is reported when the rules load, as a `ctl:` that has no effect.
 
 ## [0.14.0] - 2026-11-28
 
