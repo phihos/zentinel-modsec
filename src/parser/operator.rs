@@ -88,6 +88,8 @@ pub enum OperatorName {
     VerifySsn,
     /// Verify CPF (Brazilian ID).
     VerifyCpf,
+    /// Validate national identifiers.
+    ValidateNid,
 
     // Network
     /// IP address match.
@@ -153,6 +155,7 @@ static OPERATOR_MAP: phf::Map<&'static str, OperatorName> = phf_map! {
     "verifycc" => OperatorName::VerifyCc,
     "verifyssn" => OperatorName::VerifySsn,
     "verifycpf" => OperatorName::VerifyCpf,
+    "validatenid" => OperatorName::ValidateNid,
     "ipmatch" => OperatorName::IpMatch,
     "ipmatchfromfile" => OperatorName::IpMatchFromFile,
     "ipmatchf" => OperatorName::IpMatchF,

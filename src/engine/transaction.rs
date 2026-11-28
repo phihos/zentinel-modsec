@@ -798,6 +798,7 @@ impl Transaction {
                         match rule.operator_spec.name {
                             // An address dataset match publishes nothing.
                             OperatorName::IpMatchFromDataset => {}
+                            OperatorName::ValidateNid => self.store_candidates(&m.captures),
                             _ => self.store_captures(whole, &m.captures),
                         }
                     }
@@ -1331,6 +1332,16 @@ impl Transaction {
         }
         for (i, g) in groups.iter().take(9).enumerate() {
             self.tx.set((i + 1).to_string(), g.clone());
+        }
+    }
+
+    /// Publish the candidates `@validateNid` accepted, each under its
+    /// position. Slots of rejected candidates keep what they held.
+    fn store_candidates(&mut self, candidates: &[String]) {
+        for (slot, candidate) in candidates.iter().enumerate() {
+            if !candidate.is_empty() {
+                self.tx.set(slot.to_string(), candidate.clone());
+            }
         }
     }
 

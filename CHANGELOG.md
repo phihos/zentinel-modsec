@@ -17,6 +17,10 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   that name before the rule. `@pmFromDataset` takes each record as one phrase
   and captures the text it matched; `@ipMatchFromDataset` skips records that
   are not an address or network and captures nothing.
+- `@validateNid`, as in Coraza: `@validateNid cl <regex>` and
+  `@validateNid us <regex>` validate the first ten values the expression
+  finds as Chilean RUTs or US social security numbers. With `capture`, each
+  valid candidate is stored in the `TX` slot of its position.
 
 ### Performance
 

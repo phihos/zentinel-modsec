@@ -2,6 +2,7 @@
 
 mod comparison;
 mod detection;
+mod national_id;
 mod network;
 mod pattern;
 mod requirements;
@@ -13,6 +14,7 @@ mod validation;
 pub use comparison::{BeginsWithOperator, ContainsOperator, EndsWithOperator, StreqOperator};
 pub use comparison::{EqOperator, GeOperator, GtOperator, LeOperator, LtOperator};
 pub use detection::{DetectSqliOperator, DetectXssOperator};
+pub use national_id::ValidateNidOperator;
 pub use network::IpMatchOperator;
 pub use pattern::{PmOperator, RxOperator};
 pub use traits::{Operator, OperatorResult};
@@ -85,6 +87,7 @@ pub(crate) fn compile_with_dataset(
             Ok(Arc::new(IpMatchOperator::new(argument)?))
         }
         OperatorName::IpMatchFromFile => Ok(Arc::new(IpMatchOperator::from_file(argument)?)),
+        OperatorName::ValidateNid => Ok(Arc::new(ValidateNidOperator::new(argument)?)),
         OperatorName::NoMatch => Ok(Arc::new(NoMatchOperator)),
         OperatorName::UnconditionalMatch => Ok(Arc::new(UnconditionalMatchOperator)),
         OperatorName::ValidateByteRange => Ok(Arc::new(ValidateByteRangeOperator::new(argument))),
