@@ -25,7 +25,7 @@ use super::ruleset::{CompiledRule, CompiledRuleset, RuleEngineMode};
 use super::scoring::ANOMALY_SCORE;
 use crate::actions::{DisruptiveOutcome, FlowOutcome, SetVarOp as RuleSetVar, SetVarOperation};
 use crate::error::Result;
-use crate::operators::{compile_operator, Operator, WithinSubstringOperator};
+use crate::operators::{compile_operator, Operator};
 use crate::parser::{Action, ControlAction, DataAction, OperatorName, OperatorSpec, VariableName};
 use crate::variables::{
     Collection, MutableCollection, RequestData, ResolvedName, ResponseData, TxCollection,
@@ -1323,12 +1323,9 @@ impl Transaction {
             } else {
                 let compiled = dynamic_operator.get_or_insert_with(|| {
                     let expanded = self.expand_operator_macros(&rule.operator_spec.argument);
-                    if rule.operator_spec.name == OperatorName::Within
-                        && self.ruleset.options().substring_within
-                    {
-                        let within: Arc<dyn Operator> =
-                            Arc::new(WithinSubstringOperator::new(&expanded));
-                        Ok(within)
+                    let options = self.ruleset.options();
+                    if let Some(selected) = options.operator(rule.operator_spec.name, &expanded) {
+                        Ok(selected)
                     } else {
                         compile_operator(&OperatorSpec {
                             negated: rule.operator_spec.negated,

@@ -7,7 +7,7 @@ use crate::error::{Error, Result};
 use crate::operators::schema::SchemaOperator;
 use crate::operators::{
     compile_operator, compile_with_dataset, literal_braces, DetectXssWholeNamespaceNamesOperator,
-    NoMatchOperator, Operator, WithinSubstringOperator,
+    NoMatchOperator, Operator, WholeIntegerOperator, WithinSubstringOperator,
 };
 use crate::parser::{
     Action, DataAction, Directive, FlowAction, MetadataAction, OperatorName, OperatorSpec, Parser,
@@ -345,6 +345,11 @@ pub struct CompileOptions {
     /// string (`en,bl` within `green,blue`), not only a value that is one
     /// of its whitespace-separated words.
     pub substring_within: bool,
+    /// Have the numeric operators (`@eq`, `@gt`, `@ge`, `@lt`, `@le`) read
+    /// an argument or a value as an integer only when all of it is one, as
+    /// Go's `strconv.Atoi` does: `7abc` and ` 7` are 0, where ModSecurity
+    /// reads the digits an operand starts with.
+    pub whole_integer_operands: bool,
 }
 
 impl CompileOptions {
@@ -365,7 +370,23 @@ impl CompileOptions {
         coraza_body_policy: true,
         audit_controls: true,
         substring_within: true,
+        whole_integer_operands: true,
     };
+
+    /// The operator these options have in place of the one `name` and
+    /// `argument` compile to, if they select another.
+    pub(super) fn operator(self, name: OperatorName, argument: &str) -> Option<Arc<dyn Operator>> {
+        match name {
+            OperatorName::Within if self.substring_within => {
+                Some(Arc::new(WithinSubstringOperator::new(argument)))
+            }
+            _ if self.whole_integer_operands => {
+                let operator = WholeIntegerOperator::new(name, argument.as_bytes())?;
+                Some(Arc::new(operator))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Rule engine operating mode.
@@ -542,10 +563,9 @@ impl CompiledRuleset {
                         let operator: Arc<dyn Operator> =
                             Arc::new(DetectXssWholeNamespaceNamesOperator);
                         (operator, rule.operator.negated)
-                    } else if options.substring_within && rule.operator.name == OperatorName::Within
+                    } else if let Some(operator) =
+                        options.operator(rule.operator.name, &rule.operator.argument)
                     {
-                        let operator: Arc<dyn Operator> =
-                            Arc::new(WithinSubstringOperator::new(&rule.operator.argument));
                         (operator, rule.operator.negated)
                     } else {
                         compile_operator_reporting(

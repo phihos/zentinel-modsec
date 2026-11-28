@@ -1,6 +1,7 @@
 //! Comparison operators (@contains, @eq, @gt, etc.).
 
 use super::traits::{Operator, OperatorResult};
+use crate::parser::OperatorName;
 
 /// Contains operator (@contains).
 pub struct ContainsOperator {
@@ -147,6 +148,83 @@ fn leading_integer(operand: &str) -> i64 {
         value
     } else {
         value.checked_neg().unwrap_or(i64::MAX)
+    }
+}
+
+/// The integer Coraza's numeric operators read from an operand: Go's
+/// `strconv.Atoi` with its error ignored. All of the operand has to be an
+/// integer, with an optional sign: anything else is 0, leading or trailing
+/// whitespace included. A value outside the signed 64-bit range is the end
+/// of the range it left, and `ParseUint` notices that before it reaches a
+/// byte that is no digit.
+///
+/// The conversion reads bytes: input that is not UTF-8 is not an integer.
+fn whole_integer(bytes: &[u8]) -> i64 {
+    let (negative, digits) = match bytes.first() {
+        Some(b'-') => (true, &bytes[1..]),
+        Some(b'+') => (false, &bytes[1..]),
+        _ => (false, bytes),
+    };
+    let mut value = 0u64;
+    for &byte in digits {
+        if !byte.is_ascii_digit() {
+            return 0;
+        }
+        let Some(next) = value
+            .checked_mul(10)
+            .and_then(|n| n.checked_add(u64::from(byte - b'0')))
+        else {
+            return if negative { i64::MIN } else { i64::MAX };
+        };
+        value = next;
+    }
+    if negative {
+        0i64.checked_sub_unsigned(value).unwrap_or(i64::MIN)
+    } else {
+        i64::try_from(value).unwrap_or(i64::MAX)
+    }
+}
+
+/// A numeric operator (`@eq`, `@gt`, `@ge`, `@lt`, `@le`) that converts its
+/// argument and each value as Coraza does (`whole_integer`): `7abc` is 0,
+/// where ModSecurity reads 7.
+pub struct WholeIntegerOperator {
+    target: i64,
+    compare: fn(&i64, &i64) -> bool,
+    name: &'static str,
+}
+
+impl WholeIntegerOperator {
+    /// Create the operator `name` from its argument. `None` for an operator
+    /// that does not compare numbers.
+    pub fn new(name: OperatorName, argument: &[u8]) -> Option<Self> {
+        let (name, compare): (_, fn(&i64, &i64) -> bool) = match name {
+            OperatorName::Eq => ("eq", i64::eq),
+            OperatorName::Gt => ("gt", i64::gt),
+            OperatorName::Ge => ("ge", i64::ge),
+            OperatorName::Lt => ("lt", i64::lt),
+            OperatorName::Le => ("le", i64::le),
+            _ => return None,
+        };
+        Some(Self {
+            target: whole_integer(argument),
+            compare,
+            name,
+        })
+    }
+}
+
+impl Operator for WholeIntegerOperator {
+    fn execute(&self, value: &str) -> OperatorResult {
+        if (self.compare)(&whole_integer(value.as_bytes()), &self.target) {
+            OperatorResult::matched(value.to_string())
+        } else {
+            OperatorResult::no_match()
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        self.name
     }
 }
 
