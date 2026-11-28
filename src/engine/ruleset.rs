@@ -340,6 +340,14 @@ impl CompiledRuleset {
         }
     }
 
+    /// A ruleset without rules that selects `options`.
+    pub(super) fn empty(options: CompileOptions) -> Self {
+        Self {
+            options,
+            ..Self::new()
+        }
+    }
+
     /// The behaviors this ruleset was compiled with.
     pub fn options(&self) -> CompileOptions {
         self.options
@@ -646,7 +654,7 @@ impl CompiledRuleset {
         // The rules are final now. An engine that is off runs none of them.
         if ruleset.engine_mode != RuleEngineMode::Off {
             ruleset.initial_state =
-                InitialState::prepare(ruleset.rules.for_phase(Phase::RequestHeaders));
+                InitialState::prepare(ruleset.rules.for_phase(Phase::RequestHeaders), options);
         }
         let shared_tx = ruleset.initial_state.as_ref().map(InitialState::tx);
         ruleset.plans = ruleset

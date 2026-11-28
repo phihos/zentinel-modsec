@@ -14,7 +14,7 @@ use super::{MatchedData, OpenRecord, Transaction};
 use crate::actions::{DisruptiveOutcome, FlowOutcome, SetVarOperation};
 use crate::engine::operand_macro;
 use crate::engine::phase::Phase;
-use crate::engine::ruleset::CompiledRule;
+use crate::engine::ruleset::{CompileOptions, CompiledRule, CompiledRuleset};
 use crate::parser::{OperatorName, VariableName};
 use crate::variables::HashMapCollection;
 use std::sync::Arc;
@@ -39,11 +39,15 @@ impl InitialState {
     /// Run the leading rules of `rules`, the rules of phase 1, for as long as
     /// they read only `TX`, and keep what they leave behind. `None` when the
     /// first rule already reads more.
-    pub(in crate::engine) fn prepare(rules: &[CompiledRule]) -> Option<Self> {
+    pub(in crate::engine) fn prepare(
+        rules: &[CompiledRule],
+        options: CompileOptions,
+    ) -> Option<Self> {
         // The rules are handed over directly, so the transaction's own
-        // ruleset stays empty. Its default status goes unused: no rule that
-        // can intervene is run here once it matches.
-        let mut scratch = Transaction::new(Arc::default(), 0);
+        // ruleset holds none, only the behaviors the rules were compiled
+        // with. Its default status goes unused: no rule that can intervene
+        // is run here once it matches.
+        let mut scratch = Transaction::new(Arc::new(CompiledRuleset::empty(options)), 0);
         scratch.reporting = Reporting::of_every_match();
         let mut open_record = None;
         let mut count = 0;
