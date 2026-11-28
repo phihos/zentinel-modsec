@@ -19,6 +19,9 @@ pub enum Action {
     Control(ControlAction),
     /// Transformation (t:xxx).
     Transformation(String),
+    /// An action that is accepted and does nothing (proxy, pause, xmlns),
+    /// by its name.
+    Unsupported(String),
 }
 
 /// Disruptive actions.
@@ -548,15 +551,18 @@ fn parse_single_action(input: &str) -> Result<Action> {
         }
 
         // setsid/setuid - set session/user ID
-        "setsid" | "setuid" => {
-            // These are used for persistent storage, we'll just acknowledge them
-            Ok(Action::Logging(LoggingAction::NoAuditLog)) // Placeholder - doesn't affect rule matching
-        }
+        // These are used for persistent storage, we'll just acknowledge them
+        "setsid" => Ok(Action::Data(DataAction::SetSid(
+            argument.unwrap_or_default(),
+        ))),
+        "setuid" => Ok(Action::Data(DataAction::SetUid(
+            argument.unwrap_or_default(),
+        ))),
 
         // deprecatevar - deprecated variable handling
-        "deprecatevar" => {
-            Ok(Action::Logging(LoggingAction::NoAuditLog)) // Placeholder
-        }
+        "deprecatevar" => Ok(Action::Data(DataAction::DeprecateVar(
+            argument.unwrap_or_default(),
+        ))),
 
         // expirevar - set variable expiration
         "expirevar" => {
@@ -575,19 +581,24 @@ fn parse_single_action(input: &str) -> Result<Action> {
         "multimatch" => Ok(Action::Flow(FlowAction::MultiMatch)),
 
         // exec - execute an external script (acknowledged but not executed)
-        "exec" => Ok(Action::Logging(LoggingAction::NoAuditLog)), // Placeholder
+        "exec" => Ok(Action::Data(DataAction::Exec(argument.unwrap_or_default()))),
 
         // append/prepend - append/prepend to response body (acknowledged)
-        "append" | "prepend" => Ok(Action::Logging(LoggingAction::NoAuditLog)), // Placeholder
+        "append" => Ok(Action::Data(DataAction::Append(
+            argument.unwrap_or_default(),
+        ))),
+        "prepend" => Ok(Action::Data(DataAction::Prepend(
+            argument.unwrap_or_default(),
+        ))),
 
         // proxy - proxy request (acknowledged)
-        "proxy" => Ok(Action::Logging(LoggingAction::NoAuditLog)), // Placeholder
+        "proxy" => Ok(Action::Unsupported("proxy".into())),
 
         // pause - pause processing (acknowledged)
-        "pause" => Ok(Action::Logging(LoggingAction::NoAuditLog)), // Placeholder
+        "pause" => Ok(Action::Unsupported("pause".into())),
 
         // xmlns - XML namespace (acknowledged)
-        "xmlns" => Ok(Action::Logging(LoggingAction::NoAuditLog)), // Placeholder
+        "xmlns" => Ok(Action::Unsupported("xmlns".into())),
 
         _ => Err(Error::UnknownAction {
             name: name.to_string(),

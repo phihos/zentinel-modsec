@@ -197,6 +197,9 @@ pub fn execute_actions_without_metadata(
             Action::Transformation(_) => {
                 // Transformations are applied during variable resolution, not execution
             }
+            Action::Unsupported(_) => {
+                // Accepted, and reported when the ruleset is compiled.
+            }
         }
     }
 

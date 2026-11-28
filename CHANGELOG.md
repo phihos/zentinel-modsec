@@ -186,6 +186,7 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 
 ### Changed
 
+- `setsid`, `setuid`, `deprecatevar`, `exec`, `append` and `prepend` parse to their own `DataAction`, and `proxy`, `pause` and `xmlns` to the new `Action::Unsupported`. They were parsed as `noauditlog`, which replaced an `auditlog` of the same rule in the action list an application reads. None of them is executed, as before.
 - **`status` sets the response status of a rule that redirects or drops.**
   As in ModSecurity v3 (`actions/disruptive/redirect.cc`, `drop.cc`),
   `redirect` answers a status from 301 to 307 that the rule names and 302
