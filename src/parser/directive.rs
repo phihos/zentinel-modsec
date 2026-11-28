@@ -67,6 +67,9 @@ pub enum Directive {
     SecResponseBodyMimeType(Vec<String>),
     /// SecResponseBodyMimeTypesClear directive.
     SecResponseBodyMimeTypesClear,
+    /// SecComponentSignature directive - the name and version of a ruleset,
+    /// as written. Rule evaluation does not read it.
+    SecComponentSignature(String),
     /// Include directive - include another file.
     Include(PathBuf),
     /// Unknown directive (logged and skipped).

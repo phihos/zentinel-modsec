@@ -22,6 +22,29 @@ fn continued_loading_after_comments_and_indented_lines() {
 }
 
 #[test]
+fn component_signatures_are_kept_as_written_in_order() {
+    use zentinel_modsec::parser::{Directive, Parser};
+    let mut parser = Parser::new();
+    parser
+        .parse(
+            "SecComponentSignature \"catalog/1 (test)\"\n\
+             SecAction \"id:1,phase:1,pass\"\n\
+             SecComponentSignature catalog/2 test\n",
+        )
+        .unwrap();
+    let signatures: Vec<_> = parser
+        .directives()
+        .iter()
+        .filter_map(|directive| match directive {
+            Directive::SecComponentSignature(signature) => Some(signature.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(signatures, ["catalog/1 (test)", "catalog/2 test"]);
+    assert_eq!(parser.directives().len(), 3);
+}
+
+#[test]
 fn sibling_includes_are_not_limited() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("entry.conf");

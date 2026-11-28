@@ -326,9 +326,14 @@ impl Parser {
                 Ok(Directive::SecResponseBodyMimeTypesClear)
             }
             "include" => self.parse_include(lexer),
+            // What a ruleset calls itself: of no effect on rule evaluation,
+            // kept for an application that names the rulesets in its records.
+            "seccomponentsignature" => {
+                Ok(Directive::SecComponentSignature(lexer.remaining_argument()))
+            }
             // Recognized engine-config/metadata directives that have no effect on
             // rule evaluation — skip quietly rather than warning.
-            "seccomponentsignature" | "seccollectiontimeout" => {
+            "seccollectiontimeout" => {
                 self.skip_to_end_of_line(lexer);
                 Ok(Directive::Unknown(name.to_string()))
             }
