@@ -221,6 +221,39 @@ impl Operator for ValidateByteRangeOperator {
     }
 }
 
+/// `@validateByteRange` as Coraza answers it: a match reports the value it
+/// was found in, not the byte, and without an argument every value matches,
+/// the empty one included.
+pub struct ValidateByteRangeValueOperator {
+    ranges: ValidateByteRangeOperator,
+    without_argument: bool,
+}
+
+impl ValidateByteRangeValueOperator {
+    /// Create the validator, rejecting an entry that is not a decimal byte
+    /// or two of them separated by `-`.
+    pub fn try_new(spec: &str) -> Result<Self> {
+        Ok(Self {
+            ranges: ValidateByteRangeOperator::try_new(spec)?,
+            without_argument: spec.is_empty(),
+        })
+    }
+}
+
+impl Operator for ValidateByteRangeValueOperator {
+    fn execute(&self, value: &str) -> OperatorResult {
+        if self.without_argument || self.ranges.execute(value).matched {
+            OperatorResult::matched(value.to_owned())
+        } else {
+            OperatorResult::no_match()
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        "validateByteRange"
+    }
+}
+
 /// A dynamic `@within` whose list is already held by the transaction.
 pub(crate) struct WithinWords<'a> {
     words: Vec<&'a str>,

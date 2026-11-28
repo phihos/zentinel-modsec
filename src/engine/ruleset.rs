@@ -7,7 +7,8 @@ use crate::error::{Error, Result};
 use crate::operators::schema::SchemaOperator;
 use crate::operators::{
     compile_operator, compile_with_dataset, literal_braces, DetectXssWholeNamespaceNamesOperator,
-    NoMatchOperator, Operator, PmOperator, WholeIntegerOperator, WithinSubstringOperator,
+    NoMatchOperator, Operator, PmOperator, ValidateByteRangeValueOperator, WholeIntegerOperator,
+    WithinSubstringOperator,
 };
 use crate::parser::{
     Action, DataAction, Directive, FlowAction, MetadataAction, OperatorName, OperatorSpec, Parser,
@@ -368,6 +369,12 @@ pub struct CompileOptions {
     /// a match reports the phrase as the rule wrote it, of the first match
     /// that ends, and no captures. Which values match is the same.
     pub phrase_match_reports_input: bool,
+    /// Have `@validateByteRange` answer as Coraza does: a match reports the
+    /// value, where it otherwise reports the first byte out of range
+    /// (`invalid byte: 255`), and without an argument the operator matches
+    /// every value, the empty one included, where it otherwise matches
+    /// every value but the empty one.
+    pub coraza_validation_operators: bool,
 }
 
 impl CompileOptions {
@@ -391,6 +398,7 @@ impl CompileOptions {
         whole_integer_operands: true,
         wrapping_setvar: true,
         phrase_match_reports_input: true,
+        coraza_validation_operators: true,
     };
 
     /// The operator these options have in place of the one `name` and
@@ -409,6 +417,10 @@ impl CompileOptions {
             }
             OperatorName::PmFromFile | OperatorName::Pmf if self.phrase_match_reports_input => {
                 let operator = PmOperator::from_file_reporting_input(argument).ok()?;
+                Some(Arc::new(operator))
+            }
+            OperatorName::ValidateByteRange if self.coraza_validation_operators => {
+                let operator = ValidateByteRangeValueOperator::try_new(argument).ok()?;
                 Some(Arc::new(operator))
             }
             _ if self.whole_integer_operands => {
