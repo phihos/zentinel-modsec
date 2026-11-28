@@ -77,3 +77,15 @@ fn literal_minimum_decrement_does_not_panic_or_change_the_recorded_operand() {
     assert_eq!(tx.tx().get("x"), Some(vec!["-9223372036854775808"]));
     assert_eq!(tx.setvar_effects()[0].op, SetVarChange::Decrement(i64::MIN));
 }
+
+#[test]
+fn rules_that_read_only_tx_wrap_as_well() {
+    // The leading rules of phase 1 that read nothing of the request.
+    let engine = wrapping(
+        r#"SecAction "id:1,phase:1,pass,setvar:tx.x=9223372036854775807"
+SecAction "id:2,phase:1,pass,setvar:tx.x=+1""#,
+    );
+    let mut tx = engine.new_transaction();
+    tx.process_request_headers().unwrap();
+    assert_eq!(tx.tx().get("x"), Some(vec!["-9223372036854775808"]));
+}

@@ -174,3 +174,28 @@ SecRule TX:SCORE "@eq 9" "id:9,phase:2,pass""#,
     assert_eq!(tx.matched_rules().last().unwrap(), "8");
     assert_eq!(tx.matched_data().last().unwrap().value, "3");
 }
+
+#[test]
+fn rules_that_read_only_tx_use_the_selected_conversion() {
+    // The leading rules of phase 1 that read nothing of the request.
+    let rules = r#"SecRuleEngine On
+SecAction "id:1,phase:1,pass,setvar:tx.value=7abc,setvar:tx.limit=7"
+SecRule TX:value "@eq %{tx.limit}" "id:2,phase:1,pass"
+SecRule TX:value "@eq 0" "id:3,phase:1,pass""#;
+    let matched = |options: CompileOptions| {
+        let mut parser = Parser::new();
+        parser.parse(rules).unwrap();
+        let rules =
+            CompiledRuleset::compile_with_options(parser.into_directives(), options).unwrap();
+        let mut tx = ModSecurity::new(rules).new_transaction();
+        tx.process_uri("/", "GET", "HTTP/1.1").unwrap();
+        tx.process_request_headers().unwrap();
+        tx.matched_rules().to_vec()
+    };
+    assert_eq!(matched(CompileOptions::default()), ["1", "2"]);
+    let whole = CompileOptions {
+        whole_integer_operands: true,
+        ..CompileOptions::default()
+    };
+    assert_eq!(matched(whole), ["1", "3"]);
+}
