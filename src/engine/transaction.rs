@@ -729,6 +729,7 @@ impl Transaction {
         // fails part-way did not match, so it leaves nothing in matched_data.
         let mut pending_chain_data: Vec<MatchedData> = Vec::new();
         let mut skip_count: u32 = 0;
+        let removal_precedes_skip = self.ruleset.options().coraza_rule_semantics;
         // Set by a matched `skipAfter`: where to resume, which is `None` when
         // the marker does not exist. Resolved at load time
         // (`CompiledRule::skip_after_index`).
@@ -739,10 +740,22 @@ impl Transaction {
         let mut matches = Vec::new();
         let mut idx = start;
         while idx < rules.len() {
-            // Handle skip
+            // Handle skip. A chain is one rule, as it is in ModSecurity:
+            // its links are passed over with its starter.
             if skip_count > 0 {
-                skip_count -= 1;
+                // Coraza takes a removed rule out before it counts.
+                let uncounted = removal_precedes_skip && {
+                    let rule = &rules[idx];
+                    self.controls.is_rule_removed(rule.id.as_deref())
+                        || self.controls.is_rule_removed_by_tag(rule.tags())
+                };
+                if !uncounted {
+                    skip_count -= 1;
+                }
                 idx += 1;
+                while idx < rules.len() && rules[idx - 1].is_chain {
+                    idx += 1;
+                }
                 continue;
             }
 
@@ -775,9 +788,11 @@ impl Transaction {
             // ctl:ruleRemoveById or ctl:ruleRemoveByTag excluded this rule for
             // this transaction. Skip it as though it were not in the ruleset --
             // including its chain links, which cannot fire without their
-            // starter.
-            if self.controls.is_rule_removed(rule.id.as_deref())
-                || self.controls.is_rule_removed_by_tag(rule.tags())
+            // starter. A removal selects a chain by its starter: the id or
+            // a tag of a link takes nothing out of a chain that is running.
+            if !chain_state.in_chain
+                && (self.controls.is_rule_removed(rule.id.as_deref())
+                    || self.controls.is_rule_removed_by_tag(rule.tags()))
             {
                 if rule.is_chain {
                     chain_state.reset();

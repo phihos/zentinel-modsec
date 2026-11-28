@@ -282,6 +282,7 @@ pub struct CompileOptions {
     /// only the rules declared before it, and answer the status Coraza would
     /// for `status:0`, `redirect` and `drop`. The `ctl` of a chain link runs
     /// as the link matches, whether or not the chain completes.
+    /// A rule removed for the transaction is not counted by `skip`.
     /// A rule that intervenes in the logging phase replaces the answer of
     /// the transaction and the phase goes on, and an `allow` does nothing
     /// while the engine only detects.

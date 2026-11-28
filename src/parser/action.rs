@@ -520,12 +520,17 @@ fn parse_single_action(input: &str) -> Result<Action> {
                 action: "ctl".to_string(),
                 message: "missing control specification".to_string(),
             })?;
-            let (directive, value) = if let Some(pos) = spec.find('=') {
-                (spec[..pos].to_string(), spec[pos + 1..].to_string())
-            } else {
-                (spec, String::new())
-            };
-            Ok(Action::Control(ControlAction { directive, value }))
+            // Quotes hold a value with a space or a comma together
+            // (`ctl:'ruleRemoveByTag=blue sky'`) and are not part of it.
+            let spec = ['\'', '"']
+                .into_iter()
+                .find_map(|quote| spec.strip_prefix(quote)?.strip_suffix(quote))
+                .unwrap_or(&spec);
+            let (directive, value) = spec.split_once('=').unwrap_or((spec, ""));
+            Ok(Action::Control(ControlAction {
+                directive: directive.to_owned(),
+                value: value.to_owned(),
+            }))
         }
 
         // initcol:collection=key - initialize a persistent collection
