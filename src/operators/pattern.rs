@@ -346,10 +346,18 @@ pub struct PmOperator {
 impl PmOperator {
     /// Create a new phrase match operator from space-separated patterns.
     pub fn new(patterns_str: &str) -> Result<Self> {
-        let patterns: Vec<String> = patterns_str
-            .split_whitespace()
-            .map(|s| s.to_string())
-            .collect();
+        Self::listed(patterns_str.split_whitespace(), false)
+    }
+
+    /// As [`new`](Self::new), for an operator that reports the text of the
+    /// value it matched, as one made [`from_dataset`](Self::from_dataset)
+    /// does.
+    pub(crate) fn reporting_input<'a>(patterns: impl Iterator<Item = &'a str>) -> Result<Self> {
+        Self::listed(patterns, true)
+    }
+
+    fn listed<'a>(patterns: impl Iterator<Item = &'a str>, reports_input: bool) -> Result<Self> {
+        let patterns: Vec<String> = patterns.map(str::to_owned).collect();
 
         if patterns.is_empty() {
             return Err(Error::PatternSet {
@@ -357,7 +365,7 @@ impl PmOperator {
             });
         }
 
-        Self::build(patterns, false)
+        Self::build(patterns, reports_input)
     }
 
     /// Create a phrase match operator from dataset records. Each record is
@@ -392,6 +400,18 @@ impl PmOperator {
 
     /// Create a phrase match operator from a file.
     pub fn from_file(path: &str) -> Result<Self> {
+        Self::build(Self::phrases_in(path)?, false)
+    }
+
+    /// As [`from_file`](Self::from_file), for an operator that reports the
+    /// text of the value it matched.
+    pub(crate) fn from_file_reporting_input(path: &str) -> Result<Self> {
+        Self::build(Self::phrases_in(path)?, true)
+    }
+
+    /// The phrases of a file: its lines, trimmed, without the empty ones
+    /// and the comments.
+    fn phrases_in(path: &str) -> Result<Vec<String>> {
         // Try the path as-is first, then common CRS locations
         let possible_paths = [
             path.to_string(),
@@ -419,15 +439,13 @@ impl PmOperator {
             source: last_error.unwrap(),
         })?;
 
-        let patterns: Vec<String> = content
+        // A file without a phrase is a list that matches nothing.
+        Ok(content
             .lines()
             .map(|l| l.trim())
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
             .map(|s| s.to_string())
-            .collect();
-
-        // A file without a phrase is a list that matches nothing.
-        Self::build(patterns, false)
+            .collect())
     }
 }
 

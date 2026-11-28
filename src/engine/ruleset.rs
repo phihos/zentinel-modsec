@@ -7,7 +7,7 @@ use crate::error::{Error, Result};
 use crate::operators::schema::SchemaOperator;
 use crate::operators::{
     compile_operator, compile_with_dataset, literal_braces, DetectXssWholeNamespaceNamesOperator,
-    NoMatchOperator, Operator, WholeIntegerOperator, WithinSubstringOperator,
+    NoMatchOperator, Operator, PmOperator, WholeIntegerOperator, WithinSubstringOperator,
 };
 use crate::parser::{
     Action, DataAction, Directive, FlowAction, MetadataAction, OperatorName, OperatorSpec, Parser,
@@ -360,6 +360,14 @@ pub struct CompileOptions {
     /// Have `setvar` arithmetic wrap round at the ends of the signed 64-bit
     /// range, as Go's does, where it saturates by default.
     pub wrapping_setvar: bool,
+    /// Have `@pm`, `@pmFromFile` and `@pmf` report what they found as Coraza
+    /// does: the text of the value, in its own case, of the longest phrase
+    /// at the leftmost position that matches, and as captures up to nine
+    /// further matches (`TX:1`..`TX:9`), each the longest phrase from a
+    /// later position, which may lie within the match before it. By default
+    /// a match reports the phrase as the rule wrote it, of the first match
+    /// that ends, and no captures. Which values match is the same.
+    pub phrase_match_reports_input: bool,
 }
 
 impl CompileOptions {
@@ -382,14 +390,26 @@ impl CompileOptions {
         substring_within: true,
         whole_integer_operands: true,
         wrapping_setvar: true,
+        phrase_match_reports_input: true,
     };
 
     /// The operator these options have in place of the one `name` and
     /// `argument` compile to, if they select another.
+    ///
+    /// An argument the selected operator rejects selects none: the operator
+    /// compiled in its place rejects it too, and reports why.
     pub(super) fn operator(self, name: OperatorName, argument: &str) -> Option<Arc<dyn Operator>> {
         match name {
             OperatorName::Within if self.substring_within => {
                 Some(Arc::new(WithinSubstringOperator::new(argument)))
+            }
+            OperatorName::Pm if self.phrase_match_reports_input => {
+                let phrases = argument.split_whitespace();
+                Some(Arc::new(PmOperator::reporting_input(phrases).ok()?))
+            }
+            OperatorName::PmFromFile | OperatorName::Pmf if self.phrase_match_reports_input => {
+                let operator = PmOperator::from_file_reporting_input(argument).ok()?;
+                Some(Arc::new(operator))
             }
             _ if self.whole_integer_operands => {
                 let operator = WholeIntegerOperator::new(name, argument.as_bytes())?;
