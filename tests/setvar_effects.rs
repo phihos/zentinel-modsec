@@ -50,6 +50,23 @@ fn set_increment_decrement_and_delete_are_recorded_in_order() {
 }
 
 #[test]
+fn folded_setvar_keys_keep_their_original_audit_spelling() {
+    use zentinel_modsec::variables::ByteCollection;
+
+    let rules =
+        r#"SecAction "id:1,phase:1,pass,setvar:'tx.MiXeD=00012',setvar:'tx.%{ARGS.key}=+3'""#;
+    let tx = run(rules, "/?key=mIXed");
+    assert_eq!(tx.tx().get_bytes(b"mixed").unwrap(), [b"15".as_slice()]);
+    assert_eq!(
+        tx.setvar_effects(),
+        [
+            effect("1", "MiXeD", SetVarChange::Set("00012".into())),
+            effect("1", "mIXed", SetVarChange::Increment(3)),
+        ]
+    );
+}
+
+#[test]
 fn nothing_is_recorded_unless_asked() {
     let rules = "SecRuleEngine On\n\
         SecRule REQUEST_URI \"@contains go\" \"id:1,phase:2,pass,nolog,setvar:'tx.score=+3'\"";
