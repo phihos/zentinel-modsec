@@ -144,6 +144,16 @@ pub(super) fn unresolvable(arg: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// The macros in `text` that name a collection the engine does not resolve,
+/// by the text between their braces. [`expand`] replaces each with an empty
+/// string.
+pub(super) fn unresolved(text: &str) -> impl Iterator<Item = &str> {
+    PATTERN.captures_iter(text).filter_map(|caps| {
+        let (_, [inner]) = caps.extract();
+        OperandMacro::parse(inner).is_none().then_some(inner)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

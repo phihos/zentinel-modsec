@@ -58,7 +58,8 @@ pub mod variables;
 // Re-export main types at crate root
 pub use engine::ruleset::{CompileOptions, CompiledRuleset, Rules};
 pub use engine::{
-    BodyConfig, BodyLimitAction, BodyWriteResult, Intervention, ModSecurity, Transaction,
+    BodyConfig, BodyLimitAction, BodyWriteResult, Intervention, LoadDiagnostic, ModSecurity,
+    Transaction,
 };
 pub use error::{Error, Result};
 

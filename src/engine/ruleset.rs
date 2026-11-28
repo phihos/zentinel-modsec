@@ -17,6 +17,7 @@ use crate::parser::{
 use crate::transformations::TransformationPipeline;
 
 use super::body::{BodyConfig, BodyLimitAction};
+use super::diagnostics::{Diagnostics, LoadDiagnostic};
 use super::operand_macro;
 use super::phase::Phase;
 use super::plan::RulePlan;
@@ -254,6 +255,8 @@ pub struct CompiledRuleset {
     options: CompileOptions,
     /// The body policy the configuration asks for.
     body_config: BodyConfig,
+    /// What the configuration asks for that the engine does not do.
+    diagnostics: Vec<LoadDiagnostic>,
 }
 
 /// Behaviors a connector can select when it compiles a ruleset.
@@ -420,6 +423,7 @@ impl CompiledRuleset {
             plans: HashMap::new(),
             options: CompileOptions::default(),
             body_config: BodyConfig::default(),
+            diagnostics: Vec::new(),
         }
     }
 
@@ -439,6 +443,16 @@ impl CompiledRuleset {
     /// The body policy the configuration asks for.
     pub fn body_config(&self) -> &BodyConfig {
         &self.body_config
+    }
+
+    /// The features the configuration uses that the engine accepts and does
+    /// not honour, each with the rules that use it.
+    ///
+    /// The compiler warns about some of them and loads the ruleset all the
+    /// same. An application that must not run a ruleset it cannot honour
+    /// reads them here.
+    pub fn diagnostics(&self) -> &[LoadDiagnostic] {
+        &self.diagnostics
     }
 
     /// Load and compile rules from a file.
@@ -478,6 +492,14 @@ impl CompiledRuleset {
         }
         let mut pending_chain: Option<(Phase, usize)> = None;
         let mut order = options.multiphase.then(SourceOrder::default);
+        let mut diagnostics = Diagnostics::default();
+
+        // Static removals and SecRuleUpdateTargetById are applied against the
+        // whole ruleset, wherever they are declared (like ModSecurity, which
+        // consults them when a rule is evaluated). Removals are resolved up
+        // front so removed rules are never compiled; target updates are
+        // applied after the compile loop.
+        let excluded = excluded_rules(&directives);
 
         // Report ctl: directives this engine cannot honour, once, at load time.
         //
@@ -486,27 +508,23 @@ impl CompiledRuleset {
         // them would make CRS unloadable. But an operator has to be told at
         // startup, because the alternative -- finding out from a rule that
         // never fired -- is the failure this reporting exists to prevent.
-        report_unsupported_controls(&directives, options.audit_controls);
+        report_unsupported_controls(&directives, &excluded, options, &mut diagnostics);
 
         // Likewise for setvar into a collection other than TX. The setvar is
         // taken out of the rule here, so nothing is left to check per request.
-        skip_unsupported_setvars(&mut directives);
+        skip_unsupported_setvars(&mut directives, &excluded, options, &mut diagnostics);
 
-        // Static removals and SecRuleUpdateTargetById are applied against the
-        // whole ruleset, wherever they are declared (like ModSecurity, which
-        // consults them when a rule is evaluated). Removals are resolved up
-        // front so removed rules are never compiled; target updates are
-        // applied after the compile loop.
-        let excluded = excluded_rules(&directives);
         let mut target_updates: Vec<TargetUpdate> = Vec::new();
         let mut unresolvable_operands: BTreeMap<String, usize> = BTreeMap::new();
         // A dataset operator reads the records declared before it.
         let mut datasets: HashMap<String, Vec<String>> = HashMap::new();
 
+        diagnostics.restart();
         for (directive, excluded) in directives.into_iter().zip(excluded) {
             if excluded {
                 continue;
             }
+            diagnostics.enter(&directive, false, options.coraza_rule_semantics);
             match directive {
                 Directive::SecRuleEngine(mode) => {
                     ruleset.engine_mode = match mode {
@@ -537,13 +555,23 @@ impl CompiledRuleset {
 
                     report_unimplemented_variables(&rule.variables, &id);
                     report_invalid_key_regexes(&rule.variables, &id);
+                    diagnostics.variables(&rule.variables);
+                    diagnostics.actions(&rule.actions);
 
                     let operator_spec = rule.operator.clone();
-                    let operand_unresolvable =
-                        note_unresolvable_operand(&rule.operator, &mut unresolvable_operands);
                     let literal_regex =
                         options.literal_regex_arguments && rule.operator.name == OperatorName::Rx;
                     let operand_has_macro = !literal_regex && operand_has_macro(&rule.operator);
+                    let operand_unresolvable = note_unresolvable_operand(
+                        &rule.operator,
+                        &mut unresolvable_operands,
+                        &mut diagnostics,
+                    );
+                    diagnostics.operator(
+                        &rule.operator,
+                        is_placeholder(&rule.operator, options),
+                        operand_has_macro && !operand_unresolvable,
+                    );
                     let (operator, operator_negated) = if operand_unresolvable {
                         // Negation is kept: before numeric operators read an
                         // empty argument as 0 this operand was never compared,
@@ -582,6 +610,7 @@ impl CompiledRuleset {
                             rule.location.file.as_deref(),
                             options,
                             &datasets,
+                            &mut diagnostics,
                         )?
                     };
 
@@ -620,6 +649,7 @@ impl CompiledRuleset {
                     };
                     let id = extract_id(&sec_action.actions);
                     let transformations = extract_transformations(&sec_action.actions)?;
+                    diagnostics.actions(&sec_action.actions);
 
                     // Create a rule with unconditional match operator
                     let operator_spec = OperatorSpec {
@@ -673,6 +703,10 @@ impl CompiledRuleset {
                     tracing::warn!(
                         location = %update.location,
                         "SecRuleUpdateActionById is applied only with Coraza rule semantics, skipping"
+                    );
+                    diagnostics.directive(
+                        "SecRuleUpdateActionById",
+                        "directive is applied only with Coraza rule semantics",
                     );
                 }
                 Directive::SecDataset(name, records) => {
@@ -737,6 +771,7 @@ impl CompiledRuleset {
                 Directive::SecResponseBodyMimeTypesClear => {
                     ruleset.body_config.response_mime_types.clear();
                 }
+                Directive::Unknown(name) => diagnostics.unknown_directive(&name),
                 _ => {
                     // Other directives (SecDefaultAction, etc.) handled elsewhere
                 }
@@ -749,11 +784,12 @@ impl CompiledRuleset {
             ruleset.body_config.request_limit_action = BodyLimitAction::ProcessPartial;
             ruleset.body_config.response_limit_action = BodyLimitAction::ProcessPartial;
         }
-        apply_target_updates(&mut ruleset, &target_updates, options)?;
+        apply_target_updates(&mut ruleset, &target_updates, options, &mut diagnostics)?;
         ruleset.rule_count = ruleset.rules.count();
         let repeated_chains = order.map(|order| order.build(&mut ruleset.rules));
         ruleset.rules.resolve_skip_targets(options.multiphase);
         report_unresolvable_operands(&unresolvable_operands);
+        ruleset.diagnostics = diagnostics.finish();
 
         // The rules are final now. An engine that is off runs none of them.
         if ruleset.engine_mode != RuleEngineMode::Off {
@@ -961,6 +997,7 @@ fn apply_target_updates(
     ruleset: &mut CompiledRuleset,
     updates: &[TargetUpdate],
     options: CompileOptions,
+    diagnostics: &mut Diagnostics,
 ) -> Result<()> {
     for update in updates {
         let targets = update.targets();
@@ -1000,12 +1037,15 @@ fn apply_target_updates(
                     continue;
                 }
                 let update = update.targets();
+                diagnostics.enter_rule(rule.id.as_deref());
+                diagnostics.variables(&update.additions);
                 if let Some(replaced) = &update.replaced {
                     rule.variables
                         .retain(|var| !variable_matches_target(var, replaced));
                 }
                 for exclusion in &update.exclusions {
                     let parsed = crate::parser::TargetExclusion::parse(exclusion);
+                    diagnostics.exclusion(&parsed);
                     for var in rule.variables.iter_mut() {
                         if !var.exclusions.iter().any(|e| e.text == *exclusion) {
                             var.exclusions.push(parsed.clone());
@@ -1310,6 +1350,14 @@ fn on_match(actions: &[Action], options: CompileOptions) -> ActionResult {
     result
 }
 
+/// Whether the operator is accepted without being implemented. A
+/// `@validateSchema` is one unless it names a JSON Schema.
+fn is_placeholder(spec: &OperatorSpec, options: CompileOptions) -> bool {
+    spec.name.is_placeholder()
+        && !(spec.name == OperatorName::ValidateSchema
+            && (options.json_schema_only || SchemaOperator::is_json_file(&spec.argument)))
+}
+
 /// Whether the operand is expanded for every evaluation. A dataset name is
 /// literal, whatever it contains.
 fn operand_has_macro(spec: &OperatorSpec) -> bool {
@@ -1322,6 +1370,7 @@ fn compile_operator_reporting(
     rule_file: Option<&Path>,
     options: CompileOptions,
     datasets: &HashMap<String, Vec<String>>,
+    diagnostics: &mut Diagnostics,
 ) -> Result<(Arc<dyn Operator>, bool)> {
     // A schema and the files it references are confined to the directory of
     // the rule file, or the working directory for a rule without one.
@@ -1362,6 +1411,11 @@ fn compile_operator_reporting(
                 "rule has an invalid @rx pattern and can never match; \
                  the rest of the ruleset was loaded"
             );
+            diagnostics.record(
+                "operator",
+                "Rx",
+                "pattern does not compile and the rule never matches",
+            );
             let never = compile_operator(&OperatorSpec {
                 negated: false,
                 name: OperatorName::NoMatch,
@@ -1391,7 +1445,11 @@ fn compile_operator_reporting(
 ///
 /// A macro that can be resolved but has no value (`%{tx.unset}`) is not this
 /// case: it is 0 in libmodsecurity too.
-fn note_unresolvable_operand(spec: &OperatorSpec, seen: &mut BTreeMap<String, usize>) -> bool {
+fn note_unresolvable_operand(
+    spec: &OperatorSpec,
+    seen: &mut BTreeMap<String, usize>,
+    diagnostics: &mut Diagnostics,
+) -> bool {
     if !spec.name.reads_argument_as_integer() {
         return false;
     }
@@ -1399,6 +1457,12 @@ fn note_unresolvable_operand(spec: &OperatorSpec, seen: &mut BTreeMap<String, us
     let macros: BTreeSet<&str> = operand_macro::unresolvable(&spec.argument).collect();
     for written in &macros {
         *seen.entry(written.to_string()).or_default() += 1;
+        diagnostics.record(
+            "macro",
+            written.trim_start_matches("%{").trim_end_matches('}'),
+            "numeric operator argument uses a macro this engine cannot resolve; \
+             the operator never matches",
+        );
     }
     !macros.is_empty()
 }
@@ -1427,20 +1491,27 @@ fn report_unresolvable_operands(seen: &BTreeMap<String, usize>) {
 ///
 /// With `audit_controls` the two the embedding application honours are not
 /// among them.
-fn report_unsupported_controls(directives: &[Directive], audit_controls: bool) {
+fn report_unsupported_controls(
+    directives: &[Directive],
+    removed: &[bool],
+    options: CompileOptions,
+    diagnostics: &mut Diagnostics,
+) {
     let mut seen: std::collections::BTreeMap<String, (&'static str, usize)> =
         std::collections::BTreeMap::new();
     let mut invalid_targets: std::collections::BTreeMap<String, (String, usize)> =
         std::collections::BTreeMap::new();
 
-    for directive in directives {
+    diagnostics.restart();
+    for (directive, removed) in directives.iter().zip(removed) {
         let actions = match directive {
             Directive::SecRule(rule) => &rule.actions,
             Directive::SecAction(action) => &action.actions,
             _ => continue,
         };
+        diagnostics.enter(directive, *removed, options.coraza_rule_semantics);
         for (name, value, reason) in super::control::unsupported_controls(actions) {
-            if audit_controls && super::control::is_audit_control(&name, &value) {
+            if options.audit_controls && super::control::is_audit_control(&name, &value) {
                 continue;
             }
             let key = if value.is_empty() {
@@ -1448,10 +1519,17 @@ fn report_unsupported_controls(directives: &[Directive], audit_controls: bool) {
             } else {
                 format!("{name}={value}")
             };
+            diagnostics.record("ctl", &key, reason);
             let entry = seen.entry(key).or_insert((reason, 0));
             entry.1 += 1;
         }
         for (spec, error) in invalid_control_target_regexes(actions) {
+            diagnostics.record(
+                "ctl",
+                &spec,
+                "target exclusion selects keys with a regular expression that \
+                 does not compile and leaves nothing out",
+            );
             let entry = invalid_targets.entry(spec).or_insert((error, 0));
             entry.1 += 1;
         }
@@ -1488,10 +1566,17 @@ fn report_unsupported_controls(directives: &[Directive], audit_controls: bool) {
 ///
 /// Deduplicated by collection, like [`report_unsupported_controls`]: a ruleset
 /// that tracks state per IP does so from many rules.
-fn skip_unsupported_setvars(directives: &mut [Directive]) {
+fn skip_unsupported_setvars(
+    directives: &mut [Directive],
+    removed: &[bool],
+    options: CompileOptions,
+    diagnostics: &mut Diagnostics,
+) {
     let mut skipped: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
 
-    for directive in directives {
+    diagnostics.restart();
+    for (directive, removed) in directives.iter_mut().zip(removed) {
+        diagnostics.enter(directive, *removed, options.coraza_rule_semantics);
         let actions = match directive {
             Directive::SecRule(rule) => &mut rule.actions,
             Directive::SecAction(action) => &mut action.actions,
@@ -1500,6 +1585,12 @@ fn skip_unsupported_setvars(directives: &mut [Directive]) {
         actions.retain(|action| match action {
             Action::Data(DataAction::SetVar(spec)) if spec.collection != "tx" => {
                 *skipped.entry(spec.collection.clone()).or_default() += 1;
+                diagnostics.record(
+                    "action",
+                    &format!("setvar:{}", spec.collection),
+                    "setvar writes to a collection this engine does not implement \
+                     and is skipped; only TX is supported",
+                );
                 false
             }
             _ => true,

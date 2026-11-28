@@ -220,6 +220,27 @@ impl OperatorName {
     pub fn reads_argument_as_integer(&self) -> bool {
         matches!(self, Self::Eq | Self::Gt | Self::Ge | Self::Lt | Self::Le)
     }
+
+    /// Whether the engine accepts this operator without implementing it, so
+    /// that it never matches. `@validateSchema` is one for an XML schema
+    /// only.
+    pub fn is_placeholder(&self) -> bool {
+        matches!(
+            self,
+            Self::VerifyCc
+                | Self::VerifySsn
+                | Self::VerifyCpf
+                | Self::ValidateHash
+                | Self::ValidateDtd
+                | Self::ValidateSchema
+                | Self::Rbl
+                | Self::GeoLookup
+                | Self::GsbLookup
+                | Self::InspectFile
+                | Self::FuzzyHash
+                | Self::Rsub
+        )
+    }
 }
 
 /// Parse an operator specification from a string.

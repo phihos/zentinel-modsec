@@ -163,6 +163,7 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   without the flag.
 - `SecRule::explicit_actions` holds the actions a rule declares itself, beside the list merged with `SecDefaultAction`. With `CompileOptions::coraza_rule_semantics`, a link of a chain that a `SecRuleUpdateActionById` created may inherit a disruptive action but not declare one, as in Coraza.
 - `UpdateActionById::actions` parses the action list of a `SecRuleUpdateActionById` directive, as the compiler reads it with Coraza rule semantics.
+- `CompiledRuleset::diagnostics` lists what a configuration uses that the engine accepts and does not honour, as `LoadDiagnostic` values: the feature (`action`, `ctl`, `directive`, `macro`, `operator`, `transformation`, `variable`, `variable-regex`), its name, the reason, and the IDs of the rules that use it, a chain link under the ID of its chain. It covers what the compiler warns about at load and what it accepted silently: placeholder operators and transformations, actions that are not executed, unknown directives, macros on collections that are not resolved, and every target that is not implemented. Nothing more is logged.
 
 ### Performance
 

@@ -3,6 +3,7 @@
 mod body;
 pub mod chain;
 pub mod control;
+mod diagnostics;
 pub mod intervention;
 mod operand_macro;
 pub mod phase;
@@ -14,6 +15,7 @@ pub mod transaction;
 
 pub use body::{BodyConfig, BodyLimitAction, BodyWriteResult};
 pub use control::{CtlDirective, TransactionControls};
+pub use diagnostics::LoadDiagnostic;
 pub use intervention::{Intervention, RuleMessage};
 pub use ruleset::{CompileOptions, CompiledRuleset, Rules};
 pub use transaction::{SetVarChange, SetVarEffect, Transaction};
