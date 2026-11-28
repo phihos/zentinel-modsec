@@ -81,3 +81,54 @@ impl BodyConfig {
         Ok(())
     }
 }
+
+/// What became of a chunk offered for inspection. The connector keeps and
+/// forwards the chunk itself, whatever part of it was kept here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BodyWriteResult {
+    /// How many bytes of the chunk were kept for inspection.
+    pub consumed: usize,
+    /// Whether the body has reached its limit, with this chunk or before.
+    pub limit_reached: bool,
+    /// Whether the header rules have yet to run, so that what was kept may
+    /// still be dropped by the policy they select.
+    pub pending_headers: bool,
+    /// Whether the body's phase has run and will not run again.
+    pub inspection_complete: bool,
+}
+
+/// Append `data` to `body`, growing it geometrically but never past `limit`.
+pub(crate) fn append_memory(body: &mut Vec<u8>, data: &[u8], limit: usize) -> Result<()> {
+    let current = body.len();
+    let required = current + data.len();
+    if required > body.capacity() {
+        let capacity = required.max(body.capacity().saturating_mul(2).min(limit));
+        body.try_reserve_exact(capacity - current)
+            .or_else(|error| {
+                if capacity > required {
+                    body.try_reserve_exact(data.len())
+                } else {
+                    Err(error)
+                }
+            })
+            .map_err(|source| Error::BodyBufferAllocation { source })?;
+    }
+    body.extend_from_slice(data);
+    Ok(())
+}
+
+/// How far one direction's body has come.
+#[derive(Debug, Default)]
+pub(crate) struct BodyState {
+    /// The header phase has run.
+    pub headers_processed: bool,
+    /// The body phase has run.
+    pub processed: bool,
+    /// Why a callback failed, kept so that it is not run a second time.
+    pub failure: Option<String>,
+    /// The body reached its limit.
+    pub limit_reached: bool,
+    /// How much was kept before the chunk that reached the limit ahead of
+    /// the header rules, to go back to if the limit turns out to reject.
+    pub pending_reject_length: Option<usize>,
+}

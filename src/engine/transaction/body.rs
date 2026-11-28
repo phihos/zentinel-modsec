@@ -1,0 +1,429 @@
+//! Body acquisition within the configured limits, and the order in which the
+//! header and body callbacks run.
+
+use super::Transaction;
+use crate::engine::body::{append_memory, BodyLimitAction, BodyState, BodyWriteResult};
+use crate::engine::intervention::Intervention;
+use crate::engine::phase::Phase;
+use crate::engine::ruleset::RuleEngineMode;
+use crate::error::{Error, Result};
+
+/// The direction a body travels in.
+#[derive(Clone, Copy)]
+pub(super) enum BodySide {
+    Request,
+    Response,
+}
+
+impl BodySide {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Request => "request",
+            Self::Response => "response",
+        }
+    }
+
+    fn header_phase(self) -> Phase {
+        match self {
+            Self::Request => Phase::RequestHeaders,
+            Self::Response => Phase::ResponseHeaders,
+        }
+    }
+
+    fn body_phase(self) -> Phase {
+        match self {
+            Self::Request => Phase::RequestBody,
+            Self::Response => Phase::ResponseBody,
+        }
+    }
+
+    fn state(self, tx: &Transaction) -> &BodyState {
+        match self {
+            Self::Request => &tx.request_body_state,
+            Self::Response => &tx.response_body_state,
+        }
+    }
+
+    fn state_mut(self, tx: &mut Transaction) -> &mut BodyState {
+        match self {
+            Self::Request => &mut tx.request_body_state,
+            Self::Response => &mut tx.response_body_state,
+        }
+    }
+
+    fn check_failure(self, state: &BodyState) -> Result<()> {
+        match &state.failure {
+            Some(message) => Err(Error::BodyCallbackFailed {
+                direction: self.name(),
+                message: message.clone(),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    fn data_error_mut(self, tx: &mut Transaction) -> &mut bool {
+        match self {
+            Self::Request => &mut tx.request.inbound_data_error,
+            Self::Response => &mut tx.response.outbound_data_error,
+        }
+    }
+
+    fn buffered_len(self, tx: &Transaction) -> usize {
+        match self {
+            Self::Request => tx.request_body_buffered_len(),
+            Self::Response => tx.response_body_buffered_len(),
+        }
+    }
+
+    fn truncate(self, tx: &mut Transaction, len: usize) {
+        let body = match self {
+            Self::Request => &mut tx.request.body,
+            Self::Response => &mut tx.response.body,
+        };
+        if len == 0 {
+            *body = Vec::new();
+        } else {
+            body.truncate(len);
+        }
+    }
+}
+
+/// The policy in force for one direction's body.
+struct BodyPolicy {
+    accessible: bool,
+    limit: usize,
+    action: BodyLimitAction,
+}
+
+impl Transaction {
+    /// Whether the callbacks follow Coraza's order: each phase runs once, a
+    /// body phase only after its headers, and a body that arrives ahead of
+    /// its headers is kept provisionally until the header rules have settled
+    /// the policy for it.
+    fn ordered_callbacks(&self) -> bool {
+        self.ruleset.options().coraza_body_policy
+    }
+
+    /// Offer a chunk of the request body for inspection and learn how much
+    /// of it was kept.
+    ///
+    /// A chunk that takes the body to `SecRequestBodyLimit` is cut there or
+    /// rejected, as `SecRequestBodyLimitAction` says; a rejection is reported
+    /// through [`intervention`](Self::intervention), which the caller checks
+    /// before forwarding the chunk.
+    pub fn write_request_body(&mut self, data: &[u8]) -> Result<BodyWriteResult> {
+        self.write_body(BodySide::Request, data)
+    }
+
+    /// Offer a chunk of the response body for inspection and learn how much
+    /// of it was kept. `SecResponseBodyLimit` bounds it as
+    /// [`write_request_body`](Self::write_request_body) describes for the
+    /// request.
+    pub fn write_response_body(&mut self, data: &[u8]) -> Result<BodyWriteResult> {
+        self.write_body(BodySide::Response, data)
+    }
+
+    /// Whether the request body is inspected in this transaction.
+    pub fn request_body_accessible(&self) -> bool {
+        self.controls
+            .request_body_access_or(self.ruleset.body_config().request_access)
+    }
+
+    /// Whether the response body is inspected in this transaction.
+    pub fn response_body_accessible(&self) -> bool {
+        self.ruleset.body_config().response_access
+    }
+
+    /// How many bytes of the request body are kept for inspection.
+    pub fn request_body_buffered_len(&self) -> usize {
+        self.request.body.len()
+    }
+
+    /// How many bytes of the response body are kept for inspection.
+    pub fn response_body_buffered_len(&self) -> usize {
+        self.response.body.len()
+    }
+
+    /// Run the header phase of `side`, after `set_metadata` has stored what
+    /// the caller knows about the message.
+    pub(super) fn process_headers(
+        &mut self,
+        side: BodySide,
+        set_metadata: impl FnOnce(&mut Self),
+    ) -> Result<()> {
+        let ordered = self.ordered_callbacks();
+        let phase = side.header_phase();
+        if ordered {
+            let state = side.state(self);
+            side.check_failure(state)?;
+            if state.headers_processed || self.phase > phase {
+                return Ok(());
+            }
+        }
+        set_metadata(self);
+        side.state_mut(self).headers_processed = true;
+        self.phase = phase;
+        self.run_callback(side)?;
+        if ordered {
+            self.finalize_pending_body(side)?;
+        }
+        Ok(())
+    }
+
+    /// Run the body phase of `side`.
+    pub(super) fn process_body(&mut self, side: BodySide) -> Result<()> {
+        let phase = side.body_phase();
+        if self.ordered_callbacks() {
+            let state = side.state(self);
+            side.check_failure(state)?;
+            if !state.headers_processed
+                || state.processed
+                || self.phase > phase
+                || self.intervention.is_some()
+            {
+                return Ok(());
+            }
+        }
+        side.state_mut(self).processed = true;
+        self.phase = phase;
+        if matches!(side, BodySide::Request) {
+            self.inspect_request_body();
+        }
+        self.run_callback(side)
+    }
+
+    /// Run the rules of the current phase, keeping a failure.
+    fn run_callback(&mut self, side: BodySide) -> Result<()> {
+        self.run_phase(self.phase).inspect_err(|error| {
+            side.state_mut(self).failure = Some(error.to_string());
+        })
+    }
+
+    fn body_policy(&self, side: BodySide) -> BodyPolicy {
+        let config = self.ruleset.body_config();
+        let (accessible, limit, action) = match side {
+            BodySide::Request => (
+                self.request_body_accessible(),
+                config.request_limit,
+                config.request_limit_action,
+            ),
+            BodySide::Response => (
+                self.response_body_accessible(),
+                config.response_limit,
+                config.response_limit_action,
+            ),
+        };
+        let mode = self.engine_mode();
+        BodyPolicy {
+            accessible: accessible && mode != RuleEngineMode::Off,
+            limit,
+            // A rule may have switched the transaction to detection only.
+            action: if mode == RuleEngineMode::DetectionOnly {
+                BodyLimitAction::ProcessPartial
+            } else {
+                action
+            },
+        }
+    }
+
+    fn write_body(&mut self, side: BodySide, data: &[u8]) -> Result<BodyWriteResult> {
+        let ordered = self.ordered_callbacks();
+        let state = side.state(self);
+        if ordered {
+            side.check_failure(state)?;
+        }
+        let processed = ordered && (state.processed || self.phase > side.body_phase());
+        let pending_headers = ordered && !state.headers_processed;
+        let limit_reached = state.limit_reached;
+        let mut result = BodyWriteResult {
+            consumed: 0,
+            limit_reached,
+            pending_headers,
+            inspection_complete: processed,
+        };
+        let policy = self.body_policy(side);
+        if !policy.accessible {
+            return Ok(result);
+        }
+        if processed && !limit_reached && !data.is_empty() {
+            return Err(Error::BodyAlreadyProcessed {
+                direction: side.name(),
+            });
+        }
+        if processed || self.intervention.is_some() || limit_reached {
+            return Ok(result);
+        }
+        let current = side.buffered_len(self);
+        let remaining = policy.limit.saturating_sub(current);
+        // ModSecurity lets a body fill its limit exactly; for Coraza a body
+        // of that size has reached it.
+        result.limit_reached = if ordered {
+            data.len() >= remaining
+        } else {
+            data.len() > remaining
+        };
+        let reject =
+            result.limit_reached && !pending_headers && policy.action == BodyLimitAction::Reject;
+        if !reject {
+            let consumed = data.len().min(remaining);
+            let body = match side {
+                BodySide::Request => &mut self.request.body,
+                BodySide::Response => &mut self.response.body,
+            };
+            append_memory(body, &data[..consumed], policy.limit)?;
+            result.consumed = consumed;
+        }
+        if result.limit_reached {
+            *side.data_error_mut(self) = true;
+            let state = side.state_mut(self);
+            state.limit_reached = true;
+            if pending_headers {
+                state.pending_reject_length = Some(current);
+            } else {
+                self.finish_at_limit(side, policy)?;
+                result.inspection_complete = ordered && side.state(self).processed;
+            }
+        }
+        Ok(result)
+    }
+
+    /// Act on a body that has reached its limit: reject the transaction, or
+    /// inspect what was kept.
+    fn finish_at_limit(&mut self, side: BodySide, policy: BodyPolicy) -> Result<()> {
+        tracing::warn!(
+            direction = side.name(),
+            limit = policy.limit,
+            action = ?policy.action,
+            "body reached its configured inspection limit"
+        );
+        let ordered = self.ordered_callbacks();
+        if policy.action == BodyLimitAction::Reject {
+            if self.intervention.is_none() {
+                // ModSecurity answers 403 in either direction.
+                let status = match side {
+                    _ if !ordered => 403,
+                    BodySide::Request => 413,
+                    BodySide::Response => 500,
+                };
+                self.intervention = Some(Intervention::deny(status, side.body_phase(), None));
+            }
+            Ok(())
+        } else if ordered {
+            // Nothing more of the body will be kept, so its phase can run.
+            self.process_body(side)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Apply the policy the header rules settled to the part of the body
+    /// that arrived ahead of them.
+    fn finalize_pending_body(&mut self, side: BodySide) -> Result<()> {
+        let policy = self.body_policy(side);
+        let length = side.buffered_len(self);
+        let state = side.state_mut(self);
+        let previous = state.pending_reject_length.take();
+        if !policy.accessible {
+            state.limit_reached = false;
+            *side.data_error_mut(self) = false;
+            side.truncate(self, 0);
+            return Ok(());
+        }
+        if length < policy.limit {
+            return Ok(());
+        }
+        state.limit_reached = true;
+        *side.data_error_mut(self) = true;
+        let retained = if policy.action == BodyLimitAction::Reject {
+            // The chunk that reached the limit is not kept.
+            previous.filter(|len| *len < policy.limit).unwrap_or(0)
+        } else {
+            policy.limit
+        };
+        side.truncate(self, retained);
+        self.finish_at_limit(side, policy)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::parser::Parser;
+    use crate::{CompileOptions, CompiledRuleset, ModSecurity};
+
+    /// Load `rules` with Coraza's body policy.
+    fn coraza(rules: &str) -> ModSecurity {
+        let mut parser = Parser::new();
+        parser.parse(rules).unwrap();
+        let options = CompileOptions {
+            coraza_body_policy: true,
+            ..CompileOptions::default()
+        };
+        ModSecurity::new(
+            CompiledRuleset::compile_with_options(parser.into_directives(), options).unwrap(),
+        )
+    }
+
+    #[test]
+    fn partial_body_reserves_only_its_bounded_prefix() {
+        let engine = coraza(
+            "SecRequestBodyAccess On\nSecRequestBodyLimit 4\nSecRequestBodyLimitAction ProcessPartial",
+        );
+        let mut tx = engine.new_transaction();
+        tx.process_uri("/", "POST", "HTTP/1.1").unwrap();
+        tx.process_request_headers().unwrap();
+        assert_eq!(
+            tx.write_request_body(&vec![b'x'; 65536]).unwrap().consumed,
+            4
+        );
+        assert_eq!(tx.request.body.len(), 4);
+        assert!(tx.request.body.capacity() <= 4);
+        assert!(tx.request.inbound_data_error);
+    }
+
+    #[test]
+    fn small_writes_grow_amortized_and_respect_a_non_power_of_two_limit() {
+        let engine = coraza(
+            "SecRequestBodyAccess On\nSecRequestBodyLimit 100\nSecRequestBodyLimitAction ProcessPartial",
+        );
+        let mut tx = engine.new_transaction();
+        tx.process_uri("/", "POST", "HTTP/1.1").unwrap();
+        tx.process_request_headers().unwrap();
+        let mut growths = 0;
+        for _ in 0..100 {
+            let previous = tx.request.body.capacity();
+            assert_eq!(tx.write_request_body(b"x").unwrap().consumed, 1);
+            growths += usize::from(tx.request.body.capacity() > previous);
+            assert!(tx.request.body.capacity() <= 100);
+        }
+        assert!(growths <= 8);
+        assert_eq!(tx.request_body_buffered_len(), 100);
+    }
+
+    #[test]
+    fn reject_does_not_reserve_or_copy_the_over_limit_chunk() {
+        let engine = coraza(
+            "SecRequestBodyAccess On\nSecRequestBodyLimit 4\nSecRequestBodyLimitAction Reject",
+        );
+        let mut tx = engine.new_transaction();
+        tx.process_uri("/", "POST", "HTTP/1.1").unwrap();
+        tx.process_request_headers().unwrap();
+        assert_eq!(
+            tx.write_request_body(&vec![b'x'; 65536]).unwrap().consumed,
+            0
+        );
+        assert_eq!(tx.request.body.capacity(), 0);
+        assert_eq!(tx.intervention().unwrap().status, 413);
+    }
+
+    #[test]
+    fn engine_off_never_acquires_body_bytes_even_after_the_body_callback() {
+        let engine = coraza("SecRuleEngine Off\nSecRequestBodyAccess On");
+        let mut tx = engine.new_transaction();
+        tx.process_uri("/", "POST", "HTTP/1.1").unwrap();
+        tx.process_request_headers().unwrap();
+        tx.process_request_body().unwrap();
+        assert_eq!(tx.write_request_body(b"ignored").unwrap().consumed, 0);
+        assert_eq!(tx.request.body.capacity(), 0);
+        assert!(!tx.request.inbound_data_error);
+    }
+}

@@ -476,6 +476,20 @@ impl<'a> VariableResolver<'a> {
             // cleanly -- because a rule comparing it against 0 must be able to
             // find it. REQBODY_ERROR_MSG is absent unless there is a message,
             // matching ModSecurity.
+            VariableName::InboundDataError => scalar(
+                visit,
+                "INBOUND_DATA_ERROR",
+                if request.inbound_data_error { "1" } else { "0" },
+            ),
+            VariableName::OutboundDataError => scalar(
+                visit,
+                "OUTBOUND_DATA_ERROR",
+                if response.outbound_data_error {
+                    "1"
+                } else {
+                    "0"
+                },
+            ),
             VariableName::ReqBodyError | VariableName::ReqBodyProcessorError => {
                 let flag = if request.body_error.is_some() {
                     "1"

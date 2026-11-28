@@ -183,6 +183,8 @@ pub enum VariableName {
     ResponseContentType,
     /// `RESPONSE_CONTENT_LENGTH`
     ResponseContentLength,
+    /// `OUTBOUND_DATA_ERROR`
+    OutboundDataError,
 
     // Server/Client info
     /// `REMOTE_ADDR`
@@ -337,6 +339,8 @@ pub enum VariableName {
     ReqBodyProcessorError,
     /// `REQBODY_PROCESSOR_ERROR_MSG`
     ReqBodyProcessorErrorMsg,
+    /// `INBOUND_DATA_ERROR`
+    InboundDataError,
 
     // Multipart strict
     /// `MULTIPART_STRICT_ERROR`, as [`VariableName::MultipartStrictError`],
@@ -442,6 +446,8 @@ impl VariableName {
             | VariableName::ReqBodyErrorMsg
             | VariableName::ReqBodyProcessorError
             | VariableName::ReqBodyProcessorErrorMsg
+            | VariableName::InboundDataError
+            | VariableName::OutboundDataError
             | VariableName::MultipartBoundaryQuoted
             | VariableName::MultipartBoundaryWhitespace
             | VariableName::MultipartCrlfLfLines
@@ -569,6 +575,8 @@ static VARIABLE_MAP: phf::Map<&'static str, VariableName> = phf_map! {
     "REQBODY_ERROR_MSG" => VariableName::ReqBodyErrorMsg,
     "REQBODY_PROCESSOR_ERROR" => VariableName::ReqBodyProcessorError,
     "REQBODY_PROCESSOR_ERROR_MSG" => VariableName::ReqBodyProcessorErrorMsg,
+    "INBOUND_DATA_ERROR" => VariableName::InboundDataError,
+    "OUTBOUND_DATA_ERROR" => VariableName::OutboundDataError,
     "MULTIPART_STRICT_ERROR" => VariableName::MultipartStrictError,
     "MULTIPART_BOUNDARY_QUOTED" => VariableName::MultipartBoundaryQuoted,
     "MULTIPART_BOUNDARY_WHITESPACE" => VariableName::MultipartBoundaryWhitespace,

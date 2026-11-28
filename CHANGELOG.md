@@ -82,6 +82,24 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   body access is off, and lets a `SecResponseBodyMimeType` replace the types
   configured before it. `SecArgumentsLimit`, the JSON depth limits and
   `SecUploadDir` are exposed and not applied yet.
+- `Transaction::write_request_body` and `write_response_body` keep a body
+  within `SecRequestBodyLimit` and `SecResponseBodyLimit` and return a
+  `BodyWriteResult`: how much of the chunk was kept, whether the limit was
+  reached and whether the body's phase has run. `append_request_body` and
+  `append_response_body` are the same calls without the result. At the limit
+  `Reject` raises an intervention with status 403 and keeps nothing of the
+  chunk, `ProcessPartial` keeps the part within the limit, and
+  `INBOUND_DATA_ERROR` or `OUTBOUND_DATA_ERROR` is 1. An engine that only
+  detects never rejects. `request_body_accessible()`,
+  `response_body_accessible()`, `request_body_buffered_len()` and
+  `response_body_buffered_len()` tell a connector what is inspected and kept.
+- With `CompileOptions::coraza_body_policy` the header and body callbacks
+  follow Coraza: a body of exactly its limit has reached it, a rejected
+  request answers 413 and a response 500, each phase runs once and a body
+  phase only after its headers, a body cut at its limit is inspected at once,
+  and bytes written ahead of the header rules are provisional until those
+  rules have settled the policy. A write after the body's phase fails with
+  `Error::BodyAlreadyProcessed`.
 
 ### Performance
 
@@ -116,6 +134,11 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 - `SecRuleUpdateTargetByTag` is implemented: it appends, excludes or replaces targets of every rule carrying the tag, compared exactly, and is applied in directive order with `SecRuleUpdateTargetById`. It was skipped as an unknown directive.
 - A `ctl:ruleRemoveTargetById` or `ctl:ruleRemoveTargetByTag` whose target is no known variable, a count (`&ARGS`) or a list (`ARGS:a|ARGS:b`) is reported when the rules load, as a `ctl:` that has no effect.
 - `XML:/*` and `XML://@*` read only a body the XML processor parsed. Arguments of a form body named like flattened XML (`xml.a`, `xml.a.@id`) were visible through them.
+- **`SecRequestBodyAccess Off` and `SecResponseBodyAccess Off` take
+  effect.** Both were parsed and ignored. A body is no longer kept once
+  access to it is off, whether by the directive or by
+  `ctl:requestBodyAccess=Off`, so `REQUEST_BODY` and `RESPONSE_BODY` are
+  empty for it.
 
 ## [0.14.0] - 2026-11-28
 

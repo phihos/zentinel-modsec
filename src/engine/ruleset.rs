@@ -16,7 +16,7 @@ use crate::parser::{
 };
 use crate::transformations::TransformationPipeline;
 
-use super::body::BodyConfig;
+use super::body::{BodyConfig, BodyLimitAction};
 use super::operand_macro;
 use super::phase::Phase;
 use super::plan::RulePlan;
@@ -263,6 +263,13 @@ pub struct CompileOptions {
     /// on, bound them by Coraza's default limits, inspect a response body
     /// only for a configured media type, and let a `SecResponseBodyMimeType`
     /// replace the types configured before it.
+    ///
+    /// A body of exactly its limit has reached it, and a rejected request
+    /// body answers 413, a response body 500. Each phase runs once and a
+    /// body phase only after its headers; a body phase runs as soon as its
+    /// body is cut at the limit, and body bytes that arrive ahead of the
+    /// headers are kept provisionally, until the header rules have settled
+    /// the policy for them.
     pub coraza_body_policy: bool,
 }
 
@@ -599,6 +606,11 @@ impl CompiledRuleset {
         }
 
         ruleset.body_config.validate()?;
+        if ruleset.engine_mode == RuleEngineMode::DetectionOnly {
+            // An engine that only detects does not reject a body either.
+            ruleset.body_config.request_limit_action = BodyLimitAction::ProcessPartial;
+            ruleset.body_config.response_limit_action = BodyLimitAction::ProcessPartial;
+        }
         apply_target_updates(&mut ruleset, &target_updates, options)?;
         ruleset.rules.resolve_skip_targets();
         report_unresolvable_operands(&unresolvable_operands);

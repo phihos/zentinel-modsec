@@ -143,6 +143,29 @@ pub enum Error {
         message: String,
     },
 
+    /// A body buffer could not be reserved.
+    #[error("failed to reserve the body inspection buffer: {source}")]
+    BodyBufferAllocation {
+        /// What the allocator reported, before any byte was copied.
+        source: std::collections::TryReserveError,
+    },
+
+    /// A header or body callback failed earlier and is not run again.
+    #[error("previous {direction} callback failed: {message}")]
+    BodyCallbackFailed {
+        /// `request` or `response`.
+        direction: &'static str,
+        /// The error of the callback that failed.
+        message: String,
+    },
+
+    /// Body bytes arrived after the body's phase had run.
+    #[error("cannot append {direction} body bytes after its inspection phase")]
+    BodyAlreadyProcessed {
+        /// `request` or `response`.
+        direction: &'static str,
+    },
+
     /// Configuration error.
     #[error("configuration error: {message}")]
     Config {

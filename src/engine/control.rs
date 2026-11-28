@@ -536,9 +536,10 @@ impl TransactionControls {
         })
     }
 
-    /// Whether the request body should be parsed at all.
-    pub fn request_body_access(&self) -> bool {
-        self.request_body_access.unwrap_or(true)
+    /// Whether the request body is inspected, given what the configuration
+    /// says about it.
+    pub fn request_body_access_or(&self, configured: bool) -> bool {
+        self.request_body_access.unwrap_or(configured)
     }
 
     /// Body processor forced by `ctl:requestBodyProcessor`, if any.
@@ -989,11 +990,12 @@ mod tests {
     }
 
     #[test]
-    fn body_access_defaults_to_on() {
+    fn body_access_defaults_to_the_configuration() {
         let mut controls = TransactionControls::default();
-        assert!(controls.request_body_access());
+        assert!(controls.request_body_access_or(true));
+        assert!(!controls.request_body_access_or(false));
 
         controls.apply(CtlDirective::parse(&ctl("requestBodyAccess", "Off")));
-        assert!(!controls.request_body_access());
+        assert!(!controls.request_body_access_or(true));
     }
 }

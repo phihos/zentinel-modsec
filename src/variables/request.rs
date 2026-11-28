@@ -70,6 +70,9 @@ pub struct RequestData {
     /// that the origin application happily accepts is a bypass when it
     /// happens quietly.
     pub body_error: Option<String>,
+    /// Whether the body reached the request body limit. Backs
+    /// `INBOUND_DATA_ERROR`.
+    pub inbound_data_error: bool,
     /// Request body.
     pub body: Vec<u8>,
     /// Whether a parsed body is exposed as Coraza exposes it

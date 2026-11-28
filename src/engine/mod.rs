@@ -12,7 +12,7 @@ pub mod ruleset;
 pub mod scoring;
 pub mod transaction;
 
-pub use body::{BodyConfig, BodyLimitAction};
+pub use body::{BodyConfig, BodyLimitAction, BodyWriteResult};
 pub use control::{CtlDirective, TransactionControls};
 pub use intervention::{Intervention, RuleMessage};
 pub use ruleset::{CompileOptions, CompiledRuleset, Rules};

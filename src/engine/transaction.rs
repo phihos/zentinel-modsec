@@ -3,9 +3,12 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+mod body;
 mod initial;
 mod record;
 
+use super::body::BodyState;
+use body::BodySide;
 pub(super) use initial::InitialState;
 use record::{MatchDataLog, MessageRecord, Records, RuleAt};
 
@@ -91,6 +94,10 @@ pub struct Transaction {
     untouched: bool,
     /// The widths of the request's collections as the current phase found them.
     widths: Widths,
+    /// How far the request body has come.
+    request_body_state: BodyState,
+    /// How far the response body has come.
+    response_body_state: BodyState,
 }
 
 /// The variable a rule matched on.
@@ -221,6 +228,8 @@ impl Transaction {
             record_setvar_effects: false,
             untouched: true,
             widths: Widths::default(),
+            request_body_state: BodyState::default(),
+            response_body_state: BodyState::default(),
         }
     }
 
@@ -328,21 +337,24 @@ impl Transaction {
 
     /// Process request headers (Phase 1).
     pub fn process_request_headers(&mut self) -> Result<()> {
-        self.phase = Phase::RequestHeaders;
-        self.run_phase(Phase::RequestHeaders)?;
-        Ok(())
+        self.process_headers(BodySide::Request, |_| {})
     }
 
     /// Append data to request body.
+    ///
+    /// What [`write_request_body`](Self::write_request_body) does, without
+    /// telling how much of the data was kept.
     pub fn append_request_body(&mut self, data: &[u8]) -> Result<()> {
-        self.request.append_body(data);
-        Ok(())
+        self.write_request_body(data).map(|_| ())
     }
 
     /// Process request body (Phase 2).
     pub fn process_request_body(&mut self) -> Result<()> {
-        self.phase = Phase::RequestBody;
+        self.process_body(BodySide::Request)
+    }
 
+    /// Run the body processor the request selects over the body.
+    fn inspect_request_body(&mut self) {
         let content_type = self
             .request
             .headers
@@ -356,9 +368,8 @@ impl Transaction {
         // ctl:requestBodyAccess=Off, typically set in phase 1, suppresses body
         // parsing entirely. Phase 2 rules still run; they just find no ARGS_POST
         // or FILES, which is what disabling body access means.
-        if !self.controls.request_body_access() {
-            self.run_phase(Phase::RequestBody)?;
-            return Ok(());
+        if !self.request_body_accessible() {
+            return;
         }
 
         // ctl:requestBodyProcessor overrides Content-Type sniffing. CRS relies
@@ -375,8 +386,7 @@ impl Transaction {
                 // CtlDirective::parse admits no other value.
                 other => debug_assert!(false, "unsupported forced body processor: {other}"),
             }
-            self.run_phase(Phase::RequestBody)?;
-            return Ok(());
+            return;
         }
 
         if ct_lower.starts_with("multipart/form-data") {
@@ -400,9 +410,6 @@ impl Transaction {
                 self.request.body_processor = "URLENCODED".to_string();
             }
         }
-
-        self.run_phase(Phase::RequestBody)?;
-        Ok(())
     }
 
     /// Run the multipart body processor, recording any failure.
@@ -473,22 +480,20 @@ impl Transaction {
 
     /// Process response headers (Phase 3).
     pub fn process_response_headers(&mut self) -> Result<()> {
-        self.phase = Phase::ResponseHeaders;
-        self.run_phase(Phase::ResponseHeaders)?;
-        Ok(())
+        self.process_headers(BodySide::Response, |_| {})
     }
 
     /// Append data to response body.
+    ///
+    /// What [`write_response_body`](Self::write_response_body) does, without
+    /// telling how much of the data was kept.
     pub fn append_response_body(&mut self, data: &[u8]) -> Result<()> {
-        self.response.append_body(data);
-        Ok(())
+        self.write_response_body(data).map(|_| ())
     }
 
     /// Process response body (Phase 4).
     pub fn process_response_body(&mut self) -> Result<()> {
-        self.phase = Phase::ResponseBody;
-        self.run_phase(Phase::ResponseBody)?;
-        Ok(())
+        self.process_body(BodySide::Response)
     }
 
     /// Process logging phase (Phase 5).
