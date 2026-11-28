@@ -33,6 +33,11 @@ pub(super) fn apply_rule_edits(directives: &mut Vec<Directive>) -> Result<()> {
     };
     for slot in 0..directives.len() {
         let (earlier, current) = directives.split_at_mut(slot);
+        if index.chain_added && index.in_chain && declares_disruptive(&current[0]) {
+            return Err(Error::Config {
+                message: "disruptive actions can only be specified in the chain starter".into(),
+            });
+        }
         match &current[0] {
             Directive::SecRuleRemoveById(ids) => index.remove(earlier, |actions| {
                 numeric_id(actions)
@@ -82,6 +87,9 @@ struct RuleEditIndex {
     ids: HashSet<u64>,
     last_rule: Option<usize>,
     in_chain: bool,
+    /// Whether an update has asked for a chain. From then on a link may
+    /// inherit a disruptive action but not declare one.
+    chain_added: bool,
 }
 
 impl RuleEditIndex {
@@ -136,6 +144,7 @@ impl RuleEditIndex {
         selectors: &[RuleIdSelector],
         changes: &[Action],
     ) -> Result<()> {
+        self.chain_added |= changes.iter().any(is_chain);
         for selector in selectors {
             let mut found = false;
             for &slot in &self.starters {
@@ -201,6 +210,17 @@ fn rule_actions(directive: &Directive) -> Option<&[Action]> {
         Directive::SecAction(action) => Some(&action.actions),
         _ => None,
     }
+}
+
+/// Whether a rule names a disruptive action itself. One it inherits from
+/// `SecDefaultAction` does not count.
+fn declares_disruptive(directive: &Directive) -> bool {
+    let own = match directive {
+        Directive::SecRule(rule) => &rule.explicit_actions,
+        Directive::SecAction(action) => &action.actions,
+        _ => return false,
+    };
+    own.iter().any(|a| matches!(a, Action::Disruptive(_)))
 }
 
 fn rule_actions_mut(directive: &mut Directive) -> &mut Vec<Action> {

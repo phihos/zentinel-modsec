@@ -376,22 +376,21 @@ impl Parser {
         self.resolve_operator_file_path(&mut operator)?;
 
         // Parse actions (optional)
-        let actions = if self.peek_quoted(lexer) {
+        let explicit_actions = if self.peek_quoted(lexer) {
             let actions_str = self.expect_quoted_argument(lexer, "SecRule actions")?;
-            let mut actions = action::parse_actions(&actions_str)?;
-            // Apply default actions
-            actions = self.merge_default_actions(actions);
-            actions
+            action::parse_actions(&actions_str)?
         } else {
-            // No actions of its own: it still inherits the defaults for the
-            // phase it lands in, which with no `phase` action is phase 2.
-            self.defaults_for_phase(DEFAULT_PHASE).to_vec()
+            Vec::new()
         };
+        // A rule without actions of its own still inherits the defaults for
+        // the phase it lands in, which with no `phase` action is phase 2.
+        let actions = self.merge_default_actions(explicit_actions.clone());
 
         Ok(Directive::SecRule(SecRule {
             variables,
             operator,
             actions,
+            explicit_actions,
             location: self.location.clone(),
         }))
     }

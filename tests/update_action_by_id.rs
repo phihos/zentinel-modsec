@@ -1,7 +1,8 @@
 //! Load-order and disruption policy for SecRuleUpdateActionById with Coraza
 //! rule semantics.
 use zentinel_modsec::{
-    parser::Parser, variables::Collection, CompileOptions, CompiledRuleset, ModSecurity, Result,
+    parser::Parser, variables::Collection,
+    CompileOptions, CompiledRuleset, ModSecurity, Result,
 };
 
 fn load(rules: &str) -> Result<ModSecurity> {
@@ -176,10 +177,17 @@ SecAction "setvar:tx.seen=1""#,
 }
 
 #[test]
-fn an_update_chains_the_latest_rule_to_the_next_declaration() {
+fn an_updated_chain_rejects_explicit_disruption_and_accepts_inherited_defaults() {
     let config = r#"SecDefaultAction "phase:2,pass"
 SecRule REQUEST_URI "@streq /catalog" "id:11,phase:1,deny"
 SecRuleUpdateActionById 11 chain"#;
+    for child in [
+        r#"SecRule REQUEST_METHOD "@streq GET" "pass""#,
+        r#"SecRule REQUEST_METHOD "@streq GET" "id:12,phase:1,deny""#,
+        r#"SecAction "allow""#,
+    ] {
+        assert!(load(&format!("{config}\n{child}")).is_err(), "{child}");
+    }
     let engine = load(&format!(
         r#"{config}
 SecRule REQUEST_METHOD "@streq GET" "setvar:tx.seen=1""#

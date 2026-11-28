@@ -149,8 +149,13 @@ pub struct SecRule {
     pub variables: Vec<VariableSpec>,
     /// Operator to apply.
     pub operator: OperatorSpec,
-    /// Actions to execute on match.
+    /// Actions to execute on match: those `SecDefaultAction` gives the
+    /// rule's phase, then the rule's own, which replace the defaults they
+    /// supersede.
     pub actions: Vec<Action>,
+    /// The actions the rule declares itself, as written: no default is among
+    /// them, and a `block` is not yet resolved against one.
+    pub explicit_actions: Vec<Action>,
     /// Source location for error reporting.
     pub location: SourceLocation,
 }
