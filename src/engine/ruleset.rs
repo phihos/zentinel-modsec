@@ -284,6 +284,15 @@ pub struct CompileOptions {
     /// processor, which `ctl:forceRequestBodyVariable=On` selects for a body
     /// without one.
     pub coraza_body_policy: bool,
+    /// Keep `ctl:auditEngine` and `ctl:auditLogParts` for the embedding
+    /// application, which writes the audit log
+    /// ([`Transaction::audit_engine_override`],
+    /// [`Transaction::audit_log_parts`]), instead of reporting them at load
+    /// as directives that have no effect.
+    ///
+    /// [`Transaction::audit_engine_override`]: super::Transaction::audit_engine_override
+    /// [`Transaction::audit_log_parts`]: super::Transaction::audit_log_parts
+    pub audit_controls: bool,
 }
 
 impl CompileOptions {
@@ -302,6 +311,7 @@ impl CompileOptions {
         coraza_body_variables: true,
         coraza_multipart: true,
         coraza_body_policy: true,
+        audit_controls: true,
     };
 }
 
@@ -383,7 +393,7 @@ impl CompiledRuleset {
         // them would make CRS unloadable. But an operator has to be told at
         // startup, because the alternative -- finding out from a rule that
         // never fired -- is the failure this reporting exists to prevent.
-        report_unsupported_controls(&directives);
+        report_unsupported_controls(&directives, options.audit_controls);
 
         // Likewise for setvar into a collection other than TX. The setvar is
         // taken out of the rule here, so nothing is left to check per request.
@@ -1237,7 +1247,10 @@ fn report_unresolvable_operands(seen: &BTreeMap<String, usize>) {
 /// Deduplicated by `directive=value`: CRS applies the same `ctl:` to hundreds
 /// of rules, and one line per rule would bury the message it is trying to
 /// deliver.
-fn report_unsupported_controls(directives: &[Directive]) {
+///
+/// With `audit_controls` the two the embedding application honours are not
+/// among them.
+fn report_unsupported_controls(directives: &[Directive], audit_controls: bool) {
     let mut seen: std::collections::BTreeMap<String, (&'static str, usize)> =
         std::collections::BTreeMap::new();
     let mut invalid_targets: std::collections::BTreeMap<String, (String, usize)> =
@@ -1250,6 +1263,9 @@ fn report_unsupported_controls(directives: &[Directive]) {
             _ => continue,
         };
         for (name, value, reason) in super::control::unsupported_controls(actions) {
+            if audit_controls && super::control::is_audit_control(&name, &value) {
+                continue;
+            }
             let key = if value.is_empty() {
                 name
             } else {

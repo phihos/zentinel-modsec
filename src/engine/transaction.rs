@@ -244,6 +244,8 @@ impl Transaction {
         };
         // Coraza shows a body only once its phase selected it.
         tx.request.body_withheld = tx.ruleset.options().coraza_body_policy;
+        tx.controls
+            .keep_audit_controls(tx.ruleset.options().audit_controls);
         tx.response.body_withheld = tx.ruleset.options().coraza_body_policy;
         tx
     }
@@ -1038,6 +1040,9 @@ impl Transaction {
                 if let Some(outcome) = &acting_rule.on_match.disruptive {
                     // Only apply if not in detection-only mode
                     let should_block = self.engine_mode() == RuleEngineMode::On;
+                    if !should_block {
+                        self.report_detection(outcome, acting_rule.on_match.status, phase);
+                    }
 
                     match outcome {
                         DisruptiveOutcome::Deny(status) => {

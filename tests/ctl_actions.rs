@@ -433,3 +433,95 @@ fn an_unsupported_ctl_does_not_disable_the_engine() {
 
     assert!(blocked(rules, "/attack"));
 }
+
+/// `ctl:auditEngine` and `ctl:auditLogParts` are for whoever writes the
+/// audit log. With `CompileOptions::audit_controls` a transaction keeps them
+/// for the embedding application, with the status a detection-only
+/// transaction would have ended with.
+#[test]
+fn audit_controls_follow_matched_rules_and_stay_transaction_local() {
+    use zentinel_modsec::engine::control::AuditEngineMode;
+    use zentinel_modsec::engine::ruleset::{CompileOptions, RuleEngineMode};
+    use zentinel_modsec::parser::Parser;
+    use zentinel_modsec::CompiledRuleset;
+
+    let rules = r#"
+SecRuleEngine DetectionOnly
+SecRule REQUEST_URI "@streq /other" "id:50,phase:1,deny,status:401,ctl:auditEngine=Off,ctl:auditLogParts=+E"
+SecRule REQUEST_URI "@streq /catalog" "id:51,phase:1,pass,ctl:auditLogParts=ABIJZ"
+SecRule REQUEST_URI "@streq /catalog" "id:52,phase:1,deny,status:409,ctl:auditEngine=On,ctl:auditLogParts=+F"
+SecRule REQUEST_URI "@streq /catalog" "id:53,phase:1,deny,status:418,ctl:auditEngine=RelevantOnly,ctl:auditLogParts=-B"
+SecRule REQUEST_URI "@streq /catalog" "id:54,phase:1,pass,ctl:auditEngine=Sometimes,ctl:auditLogParts=+Z"
+"#;
+    let engine = |options| {
+        let mut parser = Parser::new();
+        parser.parse(rules).unwrap();
+        ModSecurity::new(
+            CompiledRuleset::compile_with_options(parser.into_directives(), options).unwrap(),
+        )
+    };
+    let kept = engine(CompileOptions {
+        audit_controls: true,
+        ..CompileOptions::default()
+    });
+    let mut tx = kept.new_transaction();
+    tx.process_uri("/catalog", "GET", "HTTP/1.1").unwrap();
+    tx.process_request_headers().unwrap();
+    assert_eq!(tx.engine_mode(), RuleEngineMode::DetectionOnly);
+    assert!(!tx.has_intervention());
+    assert_eq!(tx.matched_rules(), ["51", "52", "53", "54"]);
+    assert_eq!(tx.detection_only_status(), Some(409));
+    assert_eq!(
+        tx.audit_engine_override(),
+        Some(AuditEngineMode::RelevantOnly)
+    );
+    assert_eq!(tx.audit_log_parts("ABHZ"), "FIJ");
+    let next = kept.new_transaction();
+    assert_eq!(next.detection_only_status(), None);
+    assert_eq!(next.audit_engine_override(), None);
+    assert_eq!(next.audit_log_parts("ABHZ"), "ABHZ");
+
+    // Without the option the two directives do nothing, as before.
+    let mut tx = engine(CompileOptions::default()).new_transaction();
+    tx.process_uri("/catalog", "GET", "HTTP/1.1").unwrap();
+    tx.process_request_headers().unwrap();
+    assert_eq!(tx.matched_rules(), ["51", "52", "53", "54"]);
+    assert_eq!(tx.detection_only_status(), Some(409));
+    assert_eq!(tx.audit_engine_override(), None);
+    assert_eq!(tx.audit_log_parts("ABHZ"), "ABHZ");
+}
+
+#[test]
+fn the_detection_only_status_is_that_of_the_first_action_held_back() {
+    for (action, status) in [
+        ("deny,status:409", Some(409)),
+        ("deny", Some(403)),
+        ("block", Some(403)),
+        ("redirect:/elsewhere", Some(302)),
+        ("redirect:/elsewhere,status:307", Some(307)),
+        ("drop", Some(444)),
+        ("pass", None),
+    ] {
+        let rules = format!(
+            "SecRuleEngine DetectionOnly\n\
+             SecRule REQUEST_URI \"@streq /catalog\" \"id:1,phase:1,{action}\"\n\
+             SecRule REQUEST_URI \"@streq /catalog\" \"id:2,phase:1,deny,status:500\""
+        );
+        let engine = ModSecurity::from_string(&rules).unwrap();
+        let mut tx = engine.new_transaction();
+        tx.process_uri("/catalog", "GET", "HTTP/1.1").unwrap();
+        tx.process_request_headers().unwrap();
+        assert!(!tx.has_intervention());
+        assert_eq!(tx.detection_only_status(), status.or(Some(500)), "{action}");
+    }
+
+    let engine = ModSecurity::from_string(
+        "SecRuleEngine On\nSecRule REQUEST_URI \"@streq /catalog\" \"id:1,phase:1,deny\"",
+    )
+    .unwrap();
+    let mut tx = engine.new_transaction();
+    tx.process_uri("/catalog", "GET", "HTTP/1.1").unwrap();
+    tx.process_request_headers().unwrap();
+    assert!(tx.has_intervention());
+    assert_eq!(tx.detection_only_status(), None);
+}

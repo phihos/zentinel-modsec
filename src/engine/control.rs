@@ -19,6 +19,12 @@
 //! directives this engine does not implement, `ctl:auditLogParts` among
 //! them: rejecting those would make CRS unloadable, which is a worse
 //! outcome than running it with a known and stated gap.
+//!
+//! The engine writes no audit log, so `ctl:auditEngine` and
+//! `ctl:auditLogParts` are among the directives it cannot honour. An
+//! embedding application that writes one can: with
+//! [`CompileOptions::audit_controls`](super::ruleset::CompileOptions::audit_controls)
+//! a transaction keeps what the two say for it ([`AuditEngineMode`]).
 
 use std::collections::HashSet;
 
@@ -45,6 +51,57 @@ impl RuleIdRange {
             Err(_) => false,
         }
     }
+}
+
+/// What `ctl:auditEngine` asks of whoever writes the audit log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditEngineMode {
+    /// Record the transaction.
+    On,
+    /// Do not record the transaction.
+    Off,
+    /// Record the transaction if it is relevant: by the status it ends
+    /// with, or by the rules that matched.
+    RelevantOnly,
+}
+
+/// A `ctl:` directive addressed to whoever writes the audit log.
+enum AuditControl {
+    /// `ctl:auditEngine=On|Off|RelevantOnly`
+    Engine(AuditEngineMode),
+    /// `ctl:auditLogParts=+E`, `=-E` or `=ABCFHZ`
+    Parts(String),
+}
+
+impl AuditControl {
+    fn parse(directive: &str, value: &str) -> Option<Self> {
+        match directive.to_ascii_lowercase().as_str() {
+            "auditengine" => match value.to_ascii_lowercase().as_str() {
+                "on" => Some(Self::Engine(AuditEngineMode::On)),
+                "off" => Some(Self::Engine(AuditEngineMode::Off)),
+                "relevantonly" => Some(Self::Engine(AuditEngineMode::RelevantOnly)),
+                _ => None,
+            },
+            "auditlogparts" => {
+                // Parts to add or to remove, or all the parts between the
+                // `A` and `Z` every record has.
+                let letters = value
+                    .strip_prefix(['+', '-'])
+                    .or_else(|| value.strip_prefix('A')?.strip_suffix('Z'))?;
+                letters
+                    .bytes()
+                    .all(|part| (b'B'..=b'K').contains(&part))
+                    .then(|| Self::Parts(value.to_owned()))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Whether `directive=value` is a `ctl:auditEngine` or `ctl:auditLogParts`
+/// a transaction can keep for an application that writes the audit log.
+pub(super) fn is_audit_control(directive: &str, value: &str) -> bool {
+    AuditControl::parse(directive, value).is_some()
 }
 
 /// A parsed `ctl:` directive.
@@ -352,6 +409,13 @@ pub struct TransactionControls {
     /// Unsupported directives already reported, so a rule that fires on every
     /// request does not produce a warning per request.
     reported: HashSet<String>,
+    /// Whether `ctl:auditEngine` and `ctl:auditLogParts` are kept for the
+    /// embedding application.
+    audit_controls: bool,
+    /// The last `ctl:auditEngine`.
+    audit_engine: Option<AuditEngineMode>,
+    /// Every `ctl:auditLogParts`, in order.
+    audit_log_parts: Vec<String>,
 }
 
 impl TransactionControls {
@@ -362,6 +426,43 @@ impl TransactionControls {
             regex_targets: true,
             ..Self::default()
         }
+    }
+
+    /// Keep `ctl:auditEngine` and `ctl:auditLogParts` for the embedding
+    /// application, which writes the audit log.
+    pub fn keep_audit_controls(&mut self, keep: bool) {
+        self.audit_controls = keep;
+    }
+
+    /// What the last `ctl:auditEngine` of this transaction asked for.
+    pub fn audit_engine(&self) -> Option<AuditEngineMode> {
+        self.audit_engine
+    }
+
+    /// The parts of the audit record for this transaction: `base`, the parts
+    /// the configuration selects, as every `ctl:auditLogParts` changed them.
+    ///
+    /// A directive that adds or removes parts leaves the optional ones,
+    /// `B` to `K`, in order.
+    pub fn audit_log_parts(&self, base: &str) -> String {
+        let mut selected = base.to_owned();
+        for change in &self.audit_log_parts {
+            let add = change.starts_with('+');
+            if add || change.starts_with('-') {
+                selected = ('B'..='K')
+                    .filter(|&part| {
+                        if change[1..].contains(part) {
+                            add
+                        } else {
+                            selected.contains(part)
+                        }
+                    })
+                    .collect();
+            } else {
+                selected.clone_from(change);
+            }
+        }
+        selected
     }
 
     /// Apply a directive to this transaction.
@@ -409,6 +510,19 @@ impl TransactionControls {
                 value,
                 reason,
             } => {
+                if self.audit_controls {
+                    match AuditControl::parse(&directive, &value) {
+                        Some(AuditControl::Engine(mode)) => {
+                            self.audit_engine = Some(mode);
+                            return;
+                        }
+                        Some(AuditControl::Parts(change)) => {
+                            self.audit_log_parts.push(change);
+                            return;
+                        }
+                        None => {}
+                    }
+                }
                 // The ruleset compiler already warned about these once, at
                 // load time. Warning again here would repeat that line once
                 // per transaction -- once per request for a rule that matches

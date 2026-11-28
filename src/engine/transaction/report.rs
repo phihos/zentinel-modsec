@@ -16,7 +16,10 @@
 
 use super::record::{MessageRecord, Record, Records, RuleAt};
 use super::Transaction;
-use crate::engine::intervention::RuleMessage;
+use crate::actions::DisruptiveOutcome;
+use crate::engine::control::AuditEngineMode;
+use crate::engine::intervention::{Intervention, RuleMessage};
+use crate::engine::phase::Phase;
 use crate::engine::ruleset::{CompiledRule, CompiledRuleset};
 use std::sync::OnceLock;
 
@@ -35,6 +38,9 @@ pub(in crate::engine) struct Reporting {
     /// The rule the open records of `audit` and `fields` belong to: a
     /// chain's starter.
     open_for: Option<RuleAt>,
+    /// The status of the first rule that would have intervened, had the
+    /// engine not been in detection-only mode.
+    detection_only_status: Option<u16>,
 }
 
 /// The names of the variables each rule matched, as the application selects
@@ -147,6 +153,7 @@ impl Reporting {
                 |name| Some(name),
             ))),
             open_for: None,
+            detection_only_status: None,
         }
     }
 
@@ -290,6 +297,55 @@ impl Transaction {
                 (id, name.as_str())
             })
         })
+    }
+
+    /// The status the transaction would have been answered with, had the
+    /// engine not been in detection-only mode: that of the first rule whose
+    /// `deny`, `block`, `redirect` or `drop` was held back. An application
+    /// that records the transactions relevant by their status
+    /// (`SecAuditLogRelevantStatus`) has nothing else to go by.
+    pub fn detection_only_status(&self) -> Option<u16> {
+        self.reporting.detection_only_status
+    }
+
+    /// What the last `ctl:auditEngine` of this transaction asked of the
+    /// application that writes the audit log, if a rule ran one. `None`
+    /// without [`CompileOptions::audit_controls`].
+    ///
+    /// [`CompileOptions::audit_controls`]: crate::engine::ruleset::CompileOptions::audit_controls
+    pub fn audit_engine_override(&self) -> Option<AuditEngineMode> {
+        self.controls.audit_engine()
+    }
+
+    /// The parts of the audit record for this transaction: `base`, the parts
+    /// the configuration selects (`SecAuditLogParts`), as the
+    /// `ctl:auditLogParts` of the rules that matched changed them. `base`
+    /// itself without [`CompileOptions::audit_controls`].
+    ///
+    /// [`CompileOptions::audit_controls`]: crate::engine::ruleset::CompileOptions::audit_controls
+    pub fn audit_log_parts(&self, base: &str) -> String {
+        self.controls.audit_log_parts(base)
+    }
+
+    /// A rule's disruptive action was held back in detection-only mode.
+    pub(super) fn report_detection(
+        &mut self,
+        outcome: &DisruptiveOutcome,
+        status: Option<u16>,
+        phase: Phase,
+    ) {
+        let status = match outcome {
+            DisruptiveOutcome::Deny(status) => *status,
+            DisruptiveOutcome::Block => self.default_status,
+            DisruptiveOutcome::Redirect(url) => {
+                status.unwrap_or_else(|| Intervention::redirect(url.clone(), phase, None).status)
+            }
+            DisruptiveOutcome::Drop => {
+                status.unwrap_or_else(|| Intervention::drop(phase, None).status)
+            }
+            DisruptiveOutcome::Allow | DisruptiveOutcome::Pass => return,
+        };
+        self.reporting.detection_only_status.get_or_insert(status);
     }
 
     /// The message of `rule`, which sits at `at`, as the transaction stands.
