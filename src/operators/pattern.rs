@@ -426,12 +426,7 @@ impl PmOperator {
             .map(|s| s.to_string())
             .collect();
 
-        if patterns.is_empty() {
-            return Err(Error::PatternSet {
-                message: "empty pattern file".to_string(),
-            });
-        }
-
+        // A file without a phrase is a list that matches nothing.
         Self::build(patterns, false)
     }
 }
@@ -533,6 +528,20 @@ mod tests {
         assert!(op.execute("AB.CD").matched);
         assert!(op.execute("x y").matched);
         assert!(op.execute("É").matched);
+    }
+
+    #[test]
+    fn a_phrase_file_without_phrases_matches_nothing() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), "# no phrase yet\n\n").unwrap();
+        let op = PmOperator::from_file(file.path().to_str().unwrap()).unwrap();
+        assert!(!op.execute("").matched);
+        assert!(!op.execute("# no phrase yet").matched);
+        assert!(!op.execute_bytes(b"\xff").unwrap().matched);
+        assert_eq!(
+            op.minimum_match_widths(),
+            Some((usize::MAX, usize::MAX, usize::MAX))
+        );
     }
 
     #[test]

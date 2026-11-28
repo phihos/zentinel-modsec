@@ -6,6 +6,7 @@ fn nested_includes_resolve_each_list_at_its_declaring_rule_and_load_it_once() {
     let dir = tempfile::tempdir().unwrap();
     let child = dir.path().join("child");
     fs::create_dir(&child).unwrap();
+    fs::write(child.join("empty.data"), "# ordinary empty list\n").unwrap();
     fs::write(child.join("list.data"), "short\nshort blue\n").unwrap();
     fs::write(
         child.join("rules.conf"),
@@ -21,6 +22,7 @@ fn nested_includes_resolve_each_list_at_its_declaring_rule_and_load_it_once() {
 SecRule REMOTE_ADDR "@IpMatchF addresses.data" "id:2,phase:1,pass"
 SecRule ARGS:q "@pmFromFile child/list.data" "id:3,phase:1,pass"
 SecRule REMOTE_ADDR "@ipMatchFromFile addresses.data" "id:4,phase:1,pass"
+SecRule ARGS:q "@pmf child/empty.data" "id:5,phase:1,pass"
 "#,
     )
     .unwrap();
