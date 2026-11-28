@@ -21,6 +21,16 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   `@validateNid us <regex>` validate the first ten values the expression
   finds as Chilean RUTs or US social security numbers. With `capture`, each
   valid candidate is stored in the `TX` slot of its position.
+- With `CompileOptions::coraza_rule_semantics`, `SecRuleUpdateActionById` is
+  applied as in Coraza. It takes rule IDs and ID ranges and merges its actions
+  into the matching rules declared before it: a single-valued action replaces
+  the rule's own, so the last disruptive action and the last `status` win
+  independently, and `id` and `phase` rekey or move the rule. A single ID that
+  names no earlier rule, an action the updater does not know and a malformed
+  argument are load errors. With the same option a `SecRuleRemoveBy*` removes
+  only the rules declared before it, and a `SecAction` can start or continue
+  a chain. Without it the directive is still skipped, now with a warning from
+  the compiler instead of the parser.
 
 ### Performance
 

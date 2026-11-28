@@ -180,7 +180,8 @@ async fn waf(
 `SecRuleRemoveByMsg`, `SecRuleUpdateTargetById`, `SecRequestBodyAccess`,
 `SecResponseBodyAccess`, `SecDataset`, `Include`. Other directives, including
 `SecRuleUpdateActionById`, `SecRequestBodyLimit` and `SecResponseBodyLimit`,
-are logged and skipped.
+are logged and skipped. `SecRuleUpdateActionById` is applied, as Coraza applies
+it, when the ruleset is compiled with `CompileOptions::coraza_rule_semantics`.
 
 A relative `Include` is tried as given, relative to the working directory, and
 then beside the declaring file, as in ModSecurity v3. A glob with no matches is

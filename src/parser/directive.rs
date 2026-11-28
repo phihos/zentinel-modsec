@@ -28,12 +28,7 @@ pub enum Directive {
     /// SecRuleUpdateTargetById directive - update rule targets (CRS exclusions).
     SecRuleUpdateTargetById(UpdateTargetById),
     /// SecRuleUpdateActionById directive - update rule actions.
-    SecRuleUpdateActionById {
-        /// ID of the rule whose actions are being amended.
-        id: u64,
-        /// Actions to merge into that rule.
-        actions: Vec<Action>,
-    },
+    SecRuleUpdateActionById(UpdateActionById),
     /// SecRequestBodyAccess directive.
     SecRequestBodyAccess(bool),
     /// SecResponseBodyAccess directive.
@@ -68,6 +63,18 @@ impl RuleIdSelector {
             Self::Range(start, end) => (start..=end).contains(&id),
         }
     }
+}
+
+/// A `SecRuleUpdateActionById` directive.
+///
+/// ModSecurity v3 and Coraza read its arguments differently, so they are
+/// kept as written and parsed when the ruleset is compiled.
+#[derive(Debug, Clone)]
+pub struct UpdateActionById {
+    /// The rule IDs or ranges and the action list, as written.
+    pub arguments: String,
+    /// Where the directive was declared.
+    pub location: SourceLocation,
 }
 
 /// A parsed `SecRuleUpdateTargetById` directive.

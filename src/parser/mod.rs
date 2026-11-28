@@ -29,7 +29,8 @@ pub use action::{
     MetadataAction, SetVarSpec, SetVarValue,
 };
 pub use directive::{
-    Directive, RuleEngineMode, RuleIdSelector, SecAction, SecMarker, SecRule, UpdateTargetById,
+    Directive, RuleEngineMode, RuleIdSelector, SecAction, SecMarker, SecRule, UpdateActionById,
+    UpdateTargetById,
 };
 pub use lexer::{Lexer, Token, TokenKind};
 pub use operator::{OperatorName, OperatorSpec};
@@ -196,6 +197,10 @@ impl Parser {
                 })
             }
             "secruleupdatetargetbyid" => self.parse_secruleupdatetargetbyid(lexer),
+            "secruleupdateactionbyid" => Ok(Directive::SecRuleUpdateActionById(UpdateActionById {
+                arguments: lexer.remaining_argument(),
+                location: self.location.clone(),
+            })),
             "secrequestbodyaccess" => self.parse_boolean_directive(lexer, "SecRequestBodyAccess"),
             "secresponsebodyaccess" => self.parse_boolean_directive(lexer, "SecResponseBodyAccess"),
             "include" => self.parse_include(lexer),
@@ -670,6 +675,46 @@ impl Default for Parser {
     }
 }
 
+/// Read the arguments of a `SecRuleUpdateActionById` as Coraza does: rule IDs
+/// or ID ranges separated by whitespace, then the action list, which may be
+/// double-quoted but holds no whitespace. The selectors end at the first one
+/// that names a single rule.
+pub(crate) fn parse_action_update(
+    update: &UpdateActionById,
+) -> Result<(Vec<RuleIdSelector>, Vec<Action>)> {
+    let invalid = |message: &str| {
+        Error::parse(
+            format!("SecRuleUpdateActionById: {message}"),
+            update.location.to_string(),
+        )
+    };
+    let mut fields = update.arguments.split_whitespace();
+    let raw_actions = fields
+        .next_back()
+        .ok_or_else(|| invalid("missing action list"))?
+        .trim_matches('"');
+    let mut selectors = Vec::new();
+    for field in fields {
+        let (lo, hi) = field.split_once('-').unwrap_or((field, field));
+        let number = |v: &str| v.parse::<i64>().ok().and_then(|n| u64::try_from(n).ok());
+        let (Some(lo), Some(hi)) = (number(lo), number(hi)) else {
+            return Err(invalid("invalid rule ID or range"));
+        };
+        if lo > hi {
+            return Err(invalid("reversed ID range"));
+        }
+        if lo == hi {
+            selectors.push(RuleIdSelector::Single(lo));
+            break;
+        }
+        selectors.push(RuleIdSelector::Range(lo, hi));
+    }
+    if selectors.is_empty() {
+        return Err(invalid("missing rule ID or range"));
+    }
+    Ok((selectors, action::parse_update_actions(raw_actions)?))
+}
+
 /// Whether `new` supersedes `old`, so that `old` must be dropped when both are
 /// present.
 ///
@@ -677,7 +722,7 @@ impl Default for Parser {
 /// `ctl`, `initcol`, ...) never supersede anything. Single-valued actions
 /// supersede an earlier action of the same kind; `log`/`nolog` and
 /// `auditlog`/`noauditlog` are opposites of one switch and supersede each other.
-fn action_supersedes(new: &Action, old: &Action) -> bool {
+pub(crate) fn action_supersedes(new: &Action, old: &Action) -> bool {
     match (new, old) {
         (Action::Disruptive(_), Action::Disruptive(_)) => true,
         (Action::Flow(a), Action::Flow(b)) => {

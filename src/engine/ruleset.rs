@@ -14,6 +14,7 @@ use crate::transformations::TransformationPipeline;
 use super::operand_macro;
 use super::phase::Phase;
 use super::plan::RulePlan;
+use super::rule_edits::apply_rule_edits;
 use super::transaction::InitialState;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -117,6 +118,25 @@ impl Rules {
         self.by_phase.entry(phase).or_default().push(rule);
     }
 
+    /// Add a rule that continues the chain `pending`, if there is one, and
+    /// may start or extend a chain itself.
+    fn add_link(&mut self, phase: Phase, rule: CompiledRule, pending: &mut Option<(Phase, usize)>) {
+        let is_chain = rule.is_chain;
+        let rules = self.by_phase.entry(phase).or_default();
+        let idx = rules.len();
+        rules.push(rule);
+        if let Some((chain_phase, chain_idx)) = pending.take() {
+            if chain_phase == phase {
+                if let Some(previous) = rules.get_mut(chain_idx) {
+                    previous.chain_next = Some(idx);
+                }
+            }
+        }
+        if is_chain {
+            *pending = Some((phase, idx));
+        }
+    }
+
     /// Record a marker at the current end of every phase's rule list.
     pub fn add_marker(&mut self, name: String) {
         let positions = Phase::ALL
@@ -198,7 +218,9 @@ pub struct CompileOptions {
     pub no_regex_multiline: bool,
     /// Treat macro-like text in a regex operand as part of the regex.
     pub literal_regex_arguments: bool,
-    /// Validate rule defaults and expose normalized request URIs as Coraza does.
+    /// Validate rule defaults and expose normalized request URIs as Coraza
+    /// does, apply `SecRuleUpdateActionById`, and let a `SecRuleRemoveBy*`
+    /// remove only the rules declared before it.
     pub coraza_rule_semantics: bool,
     /// Fail the load for a `@validateSchema` argument that is not a JSON
     /// Schema file, instead of keeping the rule as one that never matches.
@@ -271,6 +293,11 @@ impl CompiledRuleset {
     ) -> Result<Self> {
         let mut ruleset = Self::new();
         ruleset.options = options;
+        if options.coraza_rule_semantics {
+            // Removals and action updates edit the rules declared before
+            // them; nothing is left of either for the passes below.
+            apply_rule_edits(&mut directives)?;
+        }
         let mut pending_chain: Option<(Phase, usize)> = None;
 
         // Report ctl: directives this engine cannot honour, once, at load time.
@@ -381,31 +408,16 @@ impl CompiledRuleset {
                         chain_next: None,
                     };
 
-                    let rules_for_phase = ruleset.rules.by_phase.entry(phase).or_default();
-                    let idx = rules_for_phase.len();
-                    rules_for_phase.push(compiled);
-
-                    // Handle chaining
-                    if let Some((chain_phase, chain_idx)) = pending_chain.take() {
-                        if chain_phase == phase {
-                            if let Some(prev_rule) = ruleset
-                                .rules
-                                .by_phase
-                                .get_mut(&chain_phase)
-                                .and_then(|r| r.get_mut(chain_idx))
-                            {
-                                prev_rule.chain_next = Some(idx);
-                            }
-                        }
-                    }
-
-                    if is_chain {
-                        pending_chain = Some((phase, idx));
-                    }
+                    ruleset.rules.add_link(phase, compiled, &mut pending_chain);
                 }
                 Directive::SecAction(sec_action) => {
-                    // SecAction is like a rule that always matches
-                    let phase = extract_phase(&sec_action.actions);
+                    // SecAction is like a rule that always matches. Coraza
+                    // lets it start or continue a chain as well.
+                    let links = options.coraza_rule_semantics;
+                    let phase = match pending_chain {
+                        Some((chain_phase, _)) if links => chain_phase,
+                        _ => extract_phase(&sec_action.actions),
+                    };
                     let id = extract_id(&sec_action.actions);
                     let transformations = extract_transformations(&sec_action.actions)?;
 
@@ -432,18 +444,28 @@ impl CompiledRuleset {
                         skip_after_index: None,
                         on_match: execute_actions_without_metadata(&sec_action.actions, None),
                         metadata: rule_metadata(&sec_action.actions),
+                        is_chain: links && has_chain(&sec_action.actions),
                         actions: sec_action.actions,
-                        is_chain: false,
                         chain_next: None,
                     };
 
-                    ruleset.rules.add(phase, compiled);
+                    if links {
+                        ruleset.rules.add_link(phase, compiled, &mut pending_chain);
+                    } else {
+                        ruleset.rules.add(phase, compiled);
+                    }
                 }
                 Directive::SecRuleUpdateTargetById(update) => {
                     // Applied after every rule is compiled: the directive may
                     // appear before or after the rule it targets, and CRS
                     // exclusion files are conventionally included last.
                     target_updates.push(update.clone());
+                }
+                Directive::SecRuleUpdateActionById(update) => {
+                    tracing::warn!(
+                        location = %update.location,
+                        "SecRuleUpdateActionById is applied only with Coraza rule semantics, skipping"
+                    );
                 }
                 Directive::SecDataset(name, records) => {
                     // Rules already compiled keep the records they were bound to.
