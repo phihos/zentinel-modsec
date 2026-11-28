@@ -795,7 +795,11 @@ impl Transaction {
                     // TX:0 (the whole match) and TX:1..TX:9, before any setvar
                     // reads `%{tx.N}`.
                     if capture {
-                        self.store_captures(whole, &m.captures);
+                        match rule.operator_spec.name {
+                            // An address dataset match publishes nothing.
+                            OperatorName::IpMatchFromDataset => {}
+                            _ => self.store_captures(whole, &m.captures),
+                        }
                     }
                     for op in &on_match.setvar_ops {
                         self.apply_setvar(op, link_rule_id);

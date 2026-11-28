@@ -3,7 +3,7 @@
 use crate::actions::{execute_actions_without_metadata, rule_metadata, ActionResult, RuleMetadata};
 use crate::error::Result;
 use crate::operators::schema::SchemaOperator;
-use crate::operators::{compile_operator, NoMatchOperator, Operator};
+use crate::operators::{compile_operator, compile_with_dataset, NoMatchOperator, Operator};
 use crate::parser::{
     Action, DataAction, Directive, FlowAction, MetadataAction, OperatorName, OperatorSpec, Parser,
     RuleEngineMode as ParserRuleEngineMode, RuleIdSelector, Selection, UpdateTargetById,
@@ -294,6 +294,8 @@ impl CompiledRuleset {
         let excluded = excluded_rules(&directives);
         let mut target_updates: Vec<UpdateTargetById> = Vec::new();
         let mut unresolvable_operands: BTreeMap<String, usize> = BTreeMap::new();
+        // A dataset operator reads the records declared before it.
+        let mut datasets: HashMap<String, Vec<String>> = HashMap::new();
 
         for (directive, excluded) in directives.into_iter().zip(excluded) {
             if excluded {
@@ -334,7 +336,7 @@ impl CompiledRuleset {
                         // so `!@gt %{env.x}` matched, and it still does.
                         let never: Arc<dyn Operator> = Arc::new(NoMatchOperator);
                         (never, rule.operator.negated)
-                    } else if rule.operator.argument.contains("%{") {
+                    } else if operand_has_macro(&rule.operator) {
                         // The argument is expanded and compiled again for
                         // every evaluation, so what it compiles to here is
                         // never used. As written (`@rx %{tx.x}`) it is often
@@ -355,6 +357,7 @@ impl CompiledRuleset {
                             &id,
                             rule.location.file.as_deref(),
                             options,
+                            &datasets,
                         )?
                     };
 
@@ -365,7 +368,7 @@ impl CompiledRuleset {
                         operator,
                         operator_negated,
                         operand_unresolvable,
-                        operand_has_macro: operator_spec.argument.contains("%{"),
+                        operand_has_macro: operand_has_macro(&operator_spec),
                         operator_spec,
                         transformations,
                         tags: extract_tags(&rule.actions),
@@ -421,7 +424,7 @@ impl CompiledRuleset {
                         operator,
                         operator_negated: false,
                         operand_unresolvable: false,
-                        operand_has_macro: operator_spec.argument.contains("%{"),
+                        operand_has_macro: operand_has_macro(&operator_spec),
                         operator_spec,
                         transformations,
                         tags: extract_tags(&sec_action.actions),
@@ -441,6 +444,13 @@ impl CompiledRuleset {
                     // appear before or after the rule it targets, and CRS
                     // exclusion files are conventionally included last.
                     target_updates.push(update.clone());
+                }
+                Directive::SecDataset(name, records) => {
+                    // Rules already compiled keep the records they were bound to.
+                    let replaced = datasets.insert(name.clone(), records);
+                    if replaced.is_some() {
+                        tracing::warn!(dataset = %name, "overwriting named dataset");
+                    }
                 }
                 Directive::SecMarker(marker) => {
                     ruleset.rules.add_marker(marker.name);
@@ -848,11 +858,18 @@ fn report_unsupported_xml_selectors(variables: &[VariableSpec], rule_id: &Option
     }
 }
 
+/// Whether the operand is expanded for every evaluation. A dataset name is
+/// literal, whatever it contains.
+fn operand_has_macro(spec: &OperatorSpec) -> bool {
+    !spec.name.uses_dataset() && spec.argument.contains("%{")
+}
+
 fn compile_operator_reporting(
     spec: &OperatorSpec,
     rule_id: &Option<String>,
     rule_file: Option<&Path>,
     options: CompileOptions,
+    datasets: &HashMap<String, Vec<String>>,
 ) -> Result<(Arc<dyn Operator>, bool)> {
     // A schema and the files it references are confined to the directory of
     // the rule file, or the working directory for a rule without one.
@@ -866,7 +883,12 @@ fn compile_operator_reporting(
         let schema = SchemaOperator::load(&spec.argument, root)?;
         return Ok((Arc::new(schema), spec.negated));
     }
-    match compile_operator(spec) {
+    let dataset = spec
+        .name
+        .uses_dataset()
+        .then(|| datasets.get(&spec.argument).map(Vec::as_slice))
+        .flatten();
+    match compile_with_dataset(spec, dataset) {
         Ok(operator) => Ok((operator, spec.negated)),
         Err(e) if spec.name == OperatorName::Rx => {
             tracing::error!(

@@ -39,9 +39,32 @@ pub fn create_operator(name: OperatorName, argument: &str) -> Result<Arc<dyn Ope
 
 /// Create a compiled operator from a specification.
 pub fn compile_operator(spec: &OperatorSpec) -> Result<Arc<dyn Operator>> {
+    compile_with_dataset(spec, None)
+}
+
+/// Create a compiled operator, giving a dataset operator the records
+/// declared under the name in its argument.
+pub(crate) fn compile_with_dataset(
+    spec: &OperatorSpec,
+    dataset: Option<&[String]>,
+) -> Result<Arc<dyn Operator>> {
     let name = &spec.name;
     let argument = &spec.argument;
     match name {
+        OperatorName::PmFromDataset | OperatorName::IpMatchFromDataset => {
+            // A phrase dataset may be empty and then matches nothing; an
+            // address dataset has to hold at least one record.
+            let records = dataset
+                .filter(|rows| *name == OperatorName::PmFromDataset || !rows.is_empty())
+                .ok_or_else(|| crate::Error::Config {
+                    message: format!("dataset {argument:?} not found"),
+                })?;
+            if *name == OperatorName::PmFromDataset {
+                Ok(Arc::new(PmOperator::from_dataset(records)?))
+            } else {
+                Ok(Arc::new(IpMatchOperator::from_dataset(records)))
+            }
+        }
         OperatorName::Rx => Ok(Arc::new(RxOperator::new(argument)?)),
         OperatorName::Pm | OperatorName::Pmf => Ok(Arc::new(PmOperator::new(argument)?)),
         OperatorName::PmFromFile => Ok(Arc::new(PmOperator::from_file(argument)?)),

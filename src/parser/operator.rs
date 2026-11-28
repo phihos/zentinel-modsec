@@ -28,6 +28,8 @@ pub enum OperatorName {
     PmFromFile,
     /// Phrase match (alias).
     Pmf,
+    /// Phrase match against a named dataset.
+    PmFromDataset,
 
     // String comparison
     /// String equals.
@@ -94,6 +96,8 @@ pub enum OperatorName {
     IpMatchFromFile,
     /// IP address match (alias).
     IpMatchF,
+    /// IP address match against a named dataset.
+    IpMatchFromDataset,
     /// RBL lookup.
     Rbl,
     /// Geo lookup.
@@ -124,6 +128,7 @@ static OPERATOR_MAP: phf::Map<&'static str, OperatorName> = phf_map! {
     "pm" => OperatorName::Pm,
     "pmfromfile" => OperatorName::PmFromFile,
     "pmf" => OperatorName::Pmf,
+    "pmfromdataset" => OperatorName::PmFromDataset,
     "streq" => OperatorName::StreQ,
     "contains" => OperatorName::Contains,
     "containsword" => OperatorName::ContainsWord,
@@ -151,6 +156,7 @@ static OPERATOR_MAP: phf::Map<&'static str, OperatorName> = phf_map! {
     "ipmatch" => OperatorName::IpMatch,
     "ipmatchfromfile" => OperatorName::IpMatchFromFile,
     "ipmatchf" => OperatorName::IpMatchF,
+    "ipmatchfromdataset" => OperatorName::IpMatchFromDataset,
     "rbl" => OperatorName::Rbl,
     "geolookup" => OperatorName::GeoLookup,
     "gsblookup" => OperatorName::GsbLookup,
@@ -181,6 +187,13 @@ impl OperatorName {
         }
         let lower = std::str::from_utf8(&buf[..len]).ok()?;
         OPERATOR_MAP.get(lower).copied()
+    }
+
+    /// Whether the argument names a `SecDataset`. The name is taken as
+    /// written: macro syntax in it is not expanded.
+    #[inline]
+    pub fn uses_dataset(&self) -> bool {
+        matches!(self, Self::PmFromDataset | Self::IpMatchFromDataset)
     }
 
     /// Check if this operator requires an argument.

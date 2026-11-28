@@ -48,6 +48,25 @@ impl IpMatchOperator {
         Ok(Self { networks })
     }
 
+    /// Create from dataset records. Each record is a comma-separated list;
+    /// entries that are not an address or network are skipped.
+    pub(super) fn from_dataset(records: &[String]) -> Self {
+        let networks = records
+            .iter()
+            .flat_map(|record| record.split(','))
+            .filter_map(|entry| {
+                let entry = entry.trim();
+                if let Some((_, prefix)) = entry.split_once('/') {
+                    if prefix.is_empty() || !prefix.bytes().all(|b| b.is_ascii_digit()) {
+                        return None;
+                    }
+                }
+                Self::parse_network(entry).ok()
+            })
+            .collect();
+        Self { networks }
+    }
+
     fn parse_network(value: &str) -> std::result::Result<IpNetwork, ipnetwork::IpNetworkError> {
         let net = value.parse::<IpNetwork>()?;
         // Mask first: prefixes shorter than /96 do not retain the mapped IPv4 prefix.

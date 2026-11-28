@@ -15,6 +15,8 @@ pub enum Directive {
     SecMarker(SecMarker),
     /// SecRuleEngine directive - enable/disable rules.
     SecRuleEngine(RuleEngineMode),
+    /// SecDataset directive - named records for the dataset operators that follow.
+    SecDataset(String, Vec<String>),
     /// SecDefaultAction directive - default actions for rules.
     SecDefaultAction(Vec<Action>),
     /// SecRuleRemoveById directive - remove rules by ID or ID range.

@@ -254,6 +254,8 @@ impl Operator for RxOperator {
 pub struct PmOperator {
     automaton: AhoCorasick,
     patterns: Vec<String>,
+    /// Report the matched text of the value instead of the phrase.
+    reports_input: bool,
 }
 
 impl PmOperator {
@@ -270,8 +272,27 @@ impl PmOperator {
             });
         }
 
+        Self::build(patterns, false)
+    }
+
+    /// Create a phrase match operator from dataset records. Each record is
+    /// one phrase, spaces included, and a match reports the text found in
+    /// the value, followed by up to nine further matches as captures.
+    pub(super) fn from_dataset(records: &[String]) -> Result<Self> {
+        Self::build(records.to_vec(), true)
+    }
+
+    fn build(patterns: Vec<String>, reports_input: bool) -> Result<Self> {
+        // Where the matched text is reported, it is the longest phrase
+        // starting at the leftmost position.
+        let kind = if reports_input {
+            aho_corasick::MatchKind::LeftmostLongest
+        } else {
+            aho_corasick::MatchKind::Standard
+        };
         let automaton = AhoCorasick::builder()
             .ascii_case_insensitive(true)
+            .match_kind(kind)
             .build(&patterns)
             .map_err(|e| Error::PatternSet {
                 message: e.to_string(),
@@ -280,6 +301,7 @@ impl PmOperator {
         Ok(Self {
             automaton,
             patterns,
+            reports_input,
         })
     }
 
@@ -325,18 +347,36 @@ impl PmOperator {
             });
         }
 
-        let automaton = AhoCorasick::builder()
-            .ascii_case_insensitive(true)
-            .build(&patterns)
-            .map_err(|e| Error::PatternSet {
-                message: e.to_string(),
-            })?;
-
-        Ok(Self {
-            automaton,
-            patterns,
-        })
+        Self::build(patterns, false)
     }
+}
+
+impl PmOperator {
+    /// The result of a dataset match: the text `first` found in the value,
+    /// and up to nine further matches as captures. Kept out of `execute`,
+    /// which every phrase rule runs.
+    #[inline(never)]
+    fn input_matches(&self, value: &str, first: aho_corasick::Match) -> OperatorResult {
+        // Later matches may begin inside an earlier one.
+        let mut captures = Vec::new();
+        let mut start = first.start() + 1;
+        while captures.len() < 9 {
+            let rest = aho_corasick::Input::new(value).span(start..value.len());
+            let Some(next) = self.automaton.find(rest) else {
+                break;
+            };
+            captures.push(matched_text(value, next.range()));
+            start = next.start() + 1;
+        }
+        OperatorResult::matched_with_captures(matched_text(value, first.range()), captures)
+    }
+}
+
+/// The bytes of `value` in `range` as text. A match found from a byte offset
+/// inside a character may not start on a character boundary: the bytes of
+/// the part of a character are kept as themselves (crate::bytes).
+fn matched_text(value: &str, range: std::ops::Range<usize>) -> String {
+    crate::bytes::text(&value.as_bytes()[range])
 }
 
 impl Operator for PmOperator {
@@ -361,12 +401,14 @@ impl Operator for PmOperator {
     }
 
     fn execute(&self, value: &str) -> OperatorResult {
-        if let Some(mat) = self.automaton.find(value) {
-            let matched = &self.patterns[mat.pattern().as_usize()];
-            OperatorResult::matched(matched.clone())
-        } else {
-            OperatorResult::no_match()
+        let Some(mat) = self.automaton.find(value) else {
+            return OperatorResult::no_match();
+        };
+        if self.reports_input {
+            return self.input_matches(value, mat);
         }
+        let matched = &self.patterns[mat.pattern().as_usize()];
+        OperatorResult::matched(matched.clone())
     }
 
     fn name(&self) -> &'static str {

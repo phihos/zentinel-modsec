@@ -9,6 +9,15 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 
 ## [Unreleased]
 
+### Added
+
+- `SecDataset`, `@pmFromDataset` and `@ipMatchFromDataset`, as in Coraza. A
+  dataset is a named list of records, given on the directive's line or one per
+  line between backticks, and an operator reads the dataset declared under
+  that name before the rule. `@pmFromDataset` takes each record as one phrase
+  and captures the text it matched; `@ipMatchFromDataset` skips records that
+  are not an address or network and captures nothing.
+
 ### Performance
 
 - Match reporting allocates the complete collection member name once,
