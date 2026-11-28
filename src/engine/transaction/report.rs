@@ -9,6 +9,8 @@
 //!
 //! An application that writes an audit record wants more still: what each
 //! matching value of a rule, and each link of a chain, had to say.
+//! And one that tells its own caller where the offending input was wants
+//! the names of the variables a rule matched, not their values.
 //!
 //! [`Transaction::messages`]: super::Transaction::messages
 
@@ -28,6 +30,72 @@ pub(in crate::engine) struct Reporting {
     first_message: Option<MessageRecord>,
     /// The message of every matching value, when asked for.
     audit: Option<Box<AuditMessages>>,
+    /// The names of the variables that matched, when asked for.
+    fields: Option<Box<MatchedFields>>,
+    /// The rule the open records of `audit` and `fields` belong to: a
+    /// chain's starter.
+    open_for: Option<RuleAt>,
+}
+
+/// The names of the variables each rule matched, as the application selects
+/// them.
+struct MatchedFields {
+    /// Whether a name is wanted at all, asked before it is selected.
+    accepts: fn(&[u8]) -> bool,
+    /// The name to report for a variable, or none.
+    select: fn(&str) -> Option<&str>,
+    /// How many distinct names a rule or chain reports at most.
+    limit: usize,
+    /// Those of the rule or chain being evaluated, which may yet fail.
+    open: Vec<String>,
+    /// How many of the current rule's matched variables were looked at.
+    seen: usize,
+    /// Those of every rule that matched, in order.
+    records: Vec<(RuleAt, String)>,
+}
+
+impl MatchedFields {
+    fn new(limit: usize, accepts: fn(&[u8]) -> bool, select: fn(&str) -> Option<&str>) -> Self {
+        Self {
+            accepts,
+            select,
+            limit,
+            open: Vec::new(),
+            seen: 0,
+            records: Vec::new(),
+        }
+    }
+
+    /// Keep the name of a variable that matched, if it is wanted and new.
+    fn collect(&mut self, name: &str) {
+        // The bytes of the name: a byte of a key that was not UTF-8 as itself
+        if self.open.len() >= self.limit || !(self.accepts)(&crate::bytes::request_bytes(name)) {
+            return;
+        }
+        if let Some(name) = (self.select)(name) {
+            if !self.open.iter().any(|kept| kept == name) {
+                self.open.push(name.to_owned());
+            }
+        }
+    }
+
+    /// The rule at `at` matched: what is open is its.
+    fn complete(&mut self, at: RuleAt) {
+        self.records
+            .extend(self.open.drain(..).map(|name| (at, name)));
+    }
+
+    /// Start over from every name the leading rules of phase 1 matched.
+    fn restore(&mut self, prepared: &[(RuleAt, String)]) {
+        self.open.clear();
+        self.records.clear();
+        for rule in prepared.chunk_by(|(a, _), (b, _)| a == b) {
+            for (_, name) in rule {
+                self.collect(name);
+            }
+            self.complete(rule[0].0);
+        }
+    }
 }
 
 /// The messages of the matching values of each rule that matched.
@@ -35,8 +103,6 @@ pub(in crate::engine) struct Reporting {
 struct AuditMessages {
     /// Those of the rule or chain being evaluated, which may yet fail.
     open: Vec<MessageRecord>,
-    /// The rule `open` belongs to: a chain's starter.
-    open_for: Option<RuleAt>,
     /// Those of every rule that matched, by rule.
     completed: Vec<Vec<MessageRecord>>,
     /// `completed` as a caller reads it, until the next rule matches.
@@ -65,7 +131,7 @@ impl Reporting {
     /// Whether a match has anything to record here.
     #[inline]
     pub(super) fn is_on(&self) -> bool {
-        self.rule_messages.is_some() || self.audit.is_some()
+        self.rule_messages.is_some() || self.audit.is_some() || self.fields.is_some()
     }
 
     /// What the leading rules of phase 1 leave behind in any transaction,
@@ -75,6 +141,12 @@ impl Reporting {
             rule_messages: Some(Records::default()),
             first_message: None,
             audit: Some(Box::default()),
+            fields: Some(Box::new(MatchedFields::new(
+                usize::MAX,
+                |_| true,
+                |name| Some(name),
+            ))),
+            open_for: None,
         }
     }
 
@@ -86,6 +158,7 @@ impl Reporting {
                 .map(Records::into_pending)
                 .unwrap_or_default(),
             audit: self.audit.map(|audit| audit.completed).unwrap_or_default(),
+            fields: self.fields.map(|fields| fields.records).unwrap_or_default(),
         }
     }
 
@@ -100,6 +173,9 @@ impl Reporting {
                 ..AuditMessages::default()
             };
         }
+        if let Some(fields) = &mut self.fields {
+            fields.restore(&prepared.fields);
+        }
     }
 }
 
@@ -107,6 +183,7 @@ impl Reporting {
 pub(in crate::engine) struct PreparedReport {
     rule_messages: Vec<MessageRecord>,
     audit: Vec<Vec<MessageRecord>>,
+    fields: Vec<(RuleAt, String)>,
 }
 
 impl Transaction {
@@ -176,6 +253,45 @@ impl Transaction {
         }
     }
 
+    /// Record the names of the variables each rule matches, for
+    /// [`matched_fields`](Self::matched_fields): up to `limit` distinct names
+    /// for a rule, or for a chain over all its links. Call it before
+    /// processing the request.
+    ///
+    /// `select` gives the name to report for a variable (`ARGS:id`), which
+    /// may be a part of it, or `None` to leave the variable out. The values
+    /// are not kept: [`matched_data`](Self::matched_data) has the first of
+    /// each rule.
+    pub fn record_matched_fields(&mut self, limit: usize, select: fn(&str) -> Option<&str>) {
+        self.record_filtered_matched_fields(limit, |_| true, select);
+    }
+
+    /// [`record_matched_fields`](Self::record_matched_fields) for the
+    /// variables whose name `accepts` takes, asked with the bytes of the
+    /// name before `select` sees it.
+    pub fn record_filtered_matched_fields(
+        &mut self,
+        limit: usize,
+        accepts: fn(&[u8]) -> bool,
+        select: fn(&str) -> Option<&str>,
+    ) {
+        self.reporting.fields = Some(Box::new(MatchedFields::new(limit, accepts, select)));
+    }
+
+    /// The selected names of the variables that matched, in order, each
+    /// with the id of the rule that matched, a chain's starter. A chain that
+    /// failed leaves none. Empty unless
+    /// [`record_matched_fields`](Self::record_matched_fields) was called
+    /// first.
+    pub fn matched_fields(&self) -> impl Iterator<Item = (Option<&str>, &str)> {
+        self.reporting.fields.iter().flat_map(|fields| {
+            fields.records.iter().map(|(at, name)| {
+                let id = at.rule(&self.ruleset).and_then(|rule| rule.id.as_deref());
+                (id, name.as_str())
+            })
+        })
+    }
+
     /// The message of `rule`, which sits at `at`, as the transaction stands.
     /// A text without a macro is the rule's own and is not copied.
     fn message_record(&self, at: RuleAt, rule: &CompiledRule) -> MessageRecord {
@@ -211,10 +327,27 @@ impl Transaction {
                 if begins {
                     // Whatever a chain that failed left behind.
                     audit.open.clear();
-                    audit.open_for = Some(at);
                 }
                 audit.open.push(record);
             }
+        }
+        if let Some(fields) = &mut self.reporting.fields {
+            if begins {
+                fields.open.clear();
+            }
+            if first {
+                fields.seen = 0;
+            }
+            // A match without a variable, a `SecAction`'s, adds none.
+            if self.matched_vars.len() > fields.seen {
+                fields.seen = self.matched_vars.len();
+                if let Some((name, _)) = self.matched_vars.last() {
+                    fields.collect(name);
+                }
+            }
+        }
+        if begins {
+            self.reporting.open_for = Some(at);
         }
     }
 
@@ -222,6 +355,19 @@ impl Transaction {
     /// starter of a chain whose last link has now matched.
     pub(super) fn report_rule(&mut self, at: RuleAt, rule: &CompiledRule) {
         let first = self.reporting.first_message.take();
+        // What is open belongs to this rule, or to a chain that failed
+        // before a rule that matched without its values passing through
+        // `report_match`: one compared when the ruleset loaded.
+        let open_is_ours = self.reporting.open_for.take() == Some(at);
+        if let Some(fields) = &mut self.reporting.fields {
+            if !open_is_ours {
+                fields.open.clear();
+                for (name, _) in &self.matched_vars {
+                    fields.collect(name);
+                }
+            }
+            fields.complete(at);
+        }
         if rule.id.is_none() {
             return;
         }
@@ -231,16 +377,14 @@ impl Transaction {
                 messages.push(record, &self.ruleset);
             }
         }
-        // What is open belongs to this rule, or to a chain that failed
-        // before a rule that matched without a value to report.
         let Some(audit) = &mut self.reporting.audit else {
             return;
         };
-        if audit.open_for.take() != Some(at) {
+        if !open_is_ours {
             audit.open.clear();
         }
         // A chain's starter speaks for the chain as it completes, and a rule
-        // that matched without a value speaks now.
+        // whose values did not pass through `report_match` speaks now.
         let speaks = rule.is_chain || audit.open.is_empty();
         let record = speaks.then(|| self.message_record(at, rule));
         let Some(audit) = &mut self.reporting.audit else {

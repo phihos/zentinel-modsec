@@ -23,7 +23,7 @@ pub(in crate::engine) struct RuleAt {
 }
 
 impl RuleAt {
-    fn rule(self, ruleset: &CompiledRuleset) -> Option<&CompiledRule> {
+    pub(super) fn rule(self, ruleset: &CompiledRuleset) -> Option<&CompiledRule> {
         ruleset.rules_for_phase(self.phase).get(self.index)
     }
 }
