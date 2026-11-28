@@ -75,6 +75,18 @@ impl ModSecurity {
         tx
     }
 
+    /// Create a new transaction identified by the embedding application's
+    /// own request ID, which backs `UNIQUE_ID` in place of a generated one.
+    ///
+    /// Surrounding whitespace is not part of the ID, and a blank `id` leaves
+    /// the generated one. See [`Transaction::set_unique_id`] for what the ID
+    /// must not be.
+    pub fn new_transaction_with_id(&self, id: &str) -> Transaction {
+        let mut tx = self.new_transaction();
+        tx.set_unique_id(id.trim());
+        tx
+    }
+
     /// Get the ruleset.
     pub fn ruleset(&self) -> &CompiledRuleset {
         &self.ruleset
