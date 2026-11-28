@@ -285,6 +285,16 @@ impl RequestData {
         Ok(())
     }
 
+    /// The raw body, once the JSON processor has accepted all of it.
+    pub fn json_body(&self) -> Option<&str> {
+        if self.body_processor != "JSON" || self.body_error.is_some() {
+            return None;
+        }
+        std::str::from_utf8(&self.body)
+            .ok()
+            .filter(|body| !body.trim_ascii().is_empty())
+    }
+
     /// Parse an XML body, flattening element text and attributes into
     /// `args_post`.
     ///

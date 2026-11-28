@@ -200,10 +200,32 @@ lists the other changes in 0.7.0.
 `@unconditionalMatch`, `@noMatch`. `@containsWord` and `@strmatch` are
 approximated by `@contains`.
 
+`@validateSchema schema.json` loads a JSON Schema once. The schema path is
+relative to the rule's directory, or the working directory for inline rules.
+References can address the same document or another file under that directory.
+External network retrieval is disabled. Invalid schemas or unresolved references
+fail rule loading. A schema violation or malformed nonempty JSON matches the
+operator. From phase 2 it checks the request body when the JSON processor
+accepted it, and otherwise the transformed rule target. An empty target has no
+violation.
+The standard JSON Schema validator handles inputs below its 128-container nesting
+limit. For deeper inputs, the operator checks JSON syntax and numeric range
+up to 10,000 nested containers. Finite schemas inspect the prefix they
+can observe. Recursive object and array schemas evaluate on a heap-backed graph
+that tracks references, conditional branches and evaluated properties or items.
+Local companion files, scoped dynamic anchors and recursive anchors use the
+dialect active at each referenced schema.
+
+A deeper input reports a violation when the graph cannot resolve a schema
+unambiguously. This includes reference cycles that never advance to a child,
+unknown dialects or explicit custom vocabularies, and configurations requiring
+more than 16,384 extra specializations for different dynamic anchor scopes.
+
 These parse but **never match**: `@verifyCC`, `@verifySSN`, `@verifyCPF`,
-`@validateHash`, `@validateDTD`, `@validateSchema`, `@rbl`, `@geoLookup`,
-`@gsbLookup`, `@inspectFile`, `@fuzzyHash`, `@rsub`. A rule that depends on one
-of them is inert.
+`@validateHash`, `@validateDTD`, `@validateSchema` with an XML schema, `@rbl`,
+`@geoLookup`, `@gsbLookup`, `@inspectFile`, `@fuzzyHash`, `@rsub`. A rule that
+depends on one of them is inert. `CompileOptions::json_schema_only` makes an
+XML schema a load error instead.
 
 **Transformations:** `lowercase`, `uppercase`, `urlDecode`, `urlDecodeUni`,
 `urlEncode`, `base64Decode`, `base64DecodeExt`, `base64Encode`, `hexDecode`,

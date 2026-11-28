@@ -20,7 +20,7 @@ use super::scoring::ANOMALY_SCORE;
 use crate::actions::{DisruptiveOutcome, FlowOutcome, SetVarOp as RuleSetVar, SetVarOperation};
 use crate::error::Result;
 use crate::operators::{compile_operator, Operator};
-use crate::parser::{Action, ControlAction, DataAction, OperatorSpec, VariableName};
+use crate::parser::{Action, ControlAction, DataAction, OperatorName, OperatorSpec, VariableName};
 use crate::variables::{
     Collection, MutableCollection, RequestData, ResolvedName, ResponseData, TxCollection,
     VariableResolver,
@@ -1064,6 +1064,12 @@ impl Transaction {
         // always has a value, the count. The same holds for a rule whose
         // targets `ctl:` exclusions removed entirely.
         let too_short = plan.and_then(|plan| plan.too_short.as_ref());
+        // `@validateSchema` checks the JSON request body once it has been
+        // processed, whatever the rule targets. Before that, or for a body
+        // of another kind, it checks the target's value.
+        let schema_body = (rule.operator_spec.name == OperatorName::ValidateSchema)
+            .then(|| self.request.json_body())
+            .flatten();
         let mut test = |name: TargetName<'_>, value: Cow<'_, str>| {
             let operator: &dyn Operator = if !expands_operand {
                 rule.operator.as_ref()
@@ -1113,7 +1119,15 @@ impl Transaction {
             // multiMatch: the operator at every stage of the pipeline, the
             // first stage that matches being the match (CRS 930110 finds
             // `..\` before t:cmdLine deletes the backslash)
-            let (transformed, result) = if rule.multi_match {
+            let (transformed, result) = if let Some(body) = schema_body {
+                let transformed = rule.transformations.apply(&value);
+                let mut result = operator.execute_for_rule(body, rule.operator_negated);
+                // A violation is reported against the target the rule named.
+                if result.matched {
+                    result.matched_value = Some(transformed.to_string());
+                }
+                (transformed, result)
+            } else if rule.multi_match {
                 let Some(hit) = rule.transformations.find_stage(&value, |stage| {
                     let result = operator.execute_for_rule(stage, rule.operator_negated);
                     (result.matched != rule.operator_negated).then_some(result)

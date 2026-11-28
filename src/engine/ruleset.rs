@@ -2,6 +2,7 @@
 
 use crate::actions::{execute_actions_without_metadata, rule_metadata, ActionResult, RuleMetadata};
 use crate::error::Result;
+use crate::operators::schema::SchemaOperator;
 use crate::operators::{compile_operator, NoMatchOperator, Operator};
 use crate::parser::{
     Action, DataAction, Directive, FlowAction, MetadataAction, OperatorName, OperatorSpec, Parser,
@@ -15,6 +16,7 @@ use super::phase::Phase;
 use super::plan::RulePlan;
 use super::transaction::InitialState;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 use std::sync::Arc;
 
 /// A parsed SecRule ready for execution.
@@ -198,6 +200,9 @@ pub struct CompileOptions {
     pub literal_regex_arguments: bool,
     /// Validate rule defaults and expose normalized request URIs as Coraza does.
     pub coraza_rule_semantics: bool,
+    /// Fail the load for a `@validateSchema` argument that is not a JSON
+    /// Schema file, instead of keeping the rule as one that never matches.
+    pub json_schema_only: bool,
 }
 
 impl CompileOptions {
@@ -207,6 +212,7 @@ impl CompileOptions {
         no_regex_multiline: true,
         literal_regex_arguments: true,
         coraza_rule_semantics: true,
+        json_schema_only: true,
     };
 }
 
@@ -344,7 +350,12 @@ impl CompiledRuleset {
                         })?;
                         (placeholder, rule.operator.negated)
                     } else {
-                        compile_operator_reporting(&rule.operator, &id)?
+                        compile_operator_reporting(
+                            &rule.operator,
+                            &id,
+                            rule.location.file.as_deref(),
+                            options,
+                        )?
                     };
 
                     let compiled = CompiledRule {
@@ -840,7 +851,21 @@ fn report_unsupported_xml_selectors(variables: &[VariableSpec], rule_id: &Option
 fn compile_operator_reporting(
     spec: &OperatorSpec,
     rule_id: &Option<String>,
+    rule_file: Option<&Path>,
+    options: CompileOptions,
 ) -> Result<(Arc<dyn Operator>, bool)> {
+    // A schema and the files it references are confined to the directory of
+    // the rule file, or the working directory for a rule without one.
+    if spec.name == OperatorName::ValidateSchema
+        && (options.json_schema_only || SchemaOperator::is_json_file(&spec.argument))
+    {
+        let root = rule_file
+            .and_then(Path::parent)
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let schema = SchemaOperator::load(&spec.argument, root)?;
+        return Ok((Arc::new(schema), spec.negated));
+    }
     match compile_operator(spec) {
         Ok(operator) => Ok((operator, spec.negated)),
         Err(e) if spec.name == OperatorName::Rx => {

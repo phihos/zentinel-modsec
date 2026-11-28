@@ -6,6 +6,7 @@ mod network;
 mod pattern;
 mod requirements;
 pub(crate) use requirements::{is_dotted, is_token};
+pub(crate) mod schema;
 mod traits;
 mod validation;
 
@@ -19,6 +20,7 @@ pub use validation::{ValidateUrlEncodingOperator, ValidateUtf8EncodingOperator};
 
 use crate::error::Result;
 use crate::parser::{OperatorName, OperatorSpec};
+use std::path::Path;
 use std::sync::Arc;
 
 /// Type alias for a compiled operator.
@@ -63,6 +65,11 @@ pub fn compile_operator(spec: &OperatorSpec) -> Result<Arc<dyn Operator>> {
         OperatorName::NoMatch => Ok(Arc::new(NoMatchOperator)),
         OperatorName::UnconditionalMatch => Ok(Arc::new(UnconditionalMatchOperator)),
         OperatorName::ValidateByteRange => Ok(Arc::new(ValidateByteRangeOperator::new(argument))),
+        // Inline rules have no file, so their schemas resolve from the working
+        // directory. An XML schema stays a placeholder below.
+        OperatorName::ValidateSchema if schema::SchemaOperator::is_json_file(argument) => Ok(
+            Arc::new(schema::SchemaOperator::load(argument, Path::new("."))?),
+        ),
         // Placeholder operators - acknowledge but don't match
         OperatorName::VerifyCc | OperatorName::VerifySsn | OperatorName::VerifyCpf => {
             Ok(Arc::new(NoMatchOperator))
