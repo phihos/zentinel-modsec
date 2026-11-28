@@ -73,6 +73,9 @@ pub struct RequestData {
     /// Whether the body reached the request body limit. Backs
     /// `INBOUND_DATA_ERROR`.
     pub inbound_data_error: bool,
+    /// Whether the body is kept from `REQUEST_BODY` and
+    /// `REQUEST_BODY_LENGTH`: no body processor that publishes it has run.
+    pub body_withheld: bool,
     /// Request body.
     pub body: Vec<u8>,
     /// Whether a parsed body is exposed as Coraza exposes it
@@ -141,6 +144,21 @@ impl RequestData {
         if lower == "cookie" {
             self.parse_cookie_header(value);
         }
+        // The first Content-Type selects the form processors, so that phase 1
+        // already reads the choice in REQBODY_PROCESSOR.
+        if lower == "content-type" && self.headers.values("content-type").is_empty() {
+            let media_type = value.trim_start().as_bytes();
+            let is = |name: &str| {
+                media_type
+                    .get(..name.len())
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(name.as_bytes()))
+            };
+            if is("application/x-www-form-urlencoded") {
+                self.body_processor = "URLENCODED".to_string();
+            } else if is("multipart/form-data") {
+                self.body_processor = "MULTIPART".to_string();
+            }
+        }
         self.headers.add(lower, value.to_string());
     }
 
@@ -179,7 +197,7 @@ impl RequestData {
     /// processor exposed the body through variables of its own.
     pub fn inspected_body(&self) -> &[u8] {
         let parsed = matches!(self.body_processor.as_str(), "XML" | "JSON" | "MULTIPART");
-        if self.coraza_body_variables && parsed {
+        if self.body_withheld || (self.coraza_body_variables && parsed) {
             &[]
         } else {
             &self.body

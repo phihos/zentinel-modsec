@@ -13,7 +13,7 @@ pub(super) use initial::InitialState;
 use record::{MatchDataLog, MessageRecord, Records, RuleAt};
 
 use super::chain::ChainState;
-use super::control::{CtlDirective, TransactionControls};
+use super::control::{CtlDirective, TransactionControls, SUPPORTED_BODY_PROCESSORS};
 use super::intervention::{Intervention, RuleMessage};
 use super::operand_macro::{self, OperandMacro};
 use super::phase::Phase;
@@ -94,6 +94,8 @@ pub struct Transaction {
     untouched: bool,
     /// The widths of the request's collections as the current phase found them.
     widths: Widths,
+    /// Whether a JSON or XML Content-Type selects that body processor.
+    pub(super) autodetect_structured_bodies: bool,
     /// How far the request body has come.
     request_body_state: BodyState,
     /// The request body, once it has outgrown `SecRequestBodyInMemoryLimit`.
@@ -230,11 +232,13 @@ impl Transaction {
             record_setvar_effects: false,
             untouched: true,
             widths: Widths::default(),
+            autodetect_structured_bodies: true,
             request_body_state: BodyState::default(),
             request_spool: None,
             response_body_state: BodyState::default(),
         };
-        // Coraza shows a response body only once its phase selected it.
+        // Coraza shows a body only once its phase selected it.
+        tx.request.body_withheld = tx.ruleset.options().coraza_body_policy;
         tx.response.body_withheld = tx.ruleset.options().coraza_body_policy;
         tx
     }
@@ -380,18 +384,8 @@ impl Transaction {
 
         // ctl:requestBodyProcessor overrides Content-Type sniffing. CRS relies
         // on this to force a processor when the header is absent or lying.
-        if let Some(forced) = self.controls.request_body_processor() {
-            match forced {
-                "MULTIPART" => self.process_multipart_body(content_type.as_deref()),
-                "URLENCODED" => {
-                    self.request.parse_form_body();
-                    self.request.body_processor = "URLENCODED".to_string();
-                }
-                "JSON" => self.process_json_body(),
-                "XML" => self.process_xml_body(),
-                // CtlDirective::parse admits no other value.
-                other => debug_assert!(false, "unsupported forced body processor: {other}"),
-            }
+        if let Some(forced) = self.forced_body_processor() {
+            self.run_body_processor(forced, content_type.as_deref().unwrap_or_default());
             return;
         }
 
@@ -401,9 +395,9 @@ impl Transaction {
             // back to the urlencoded parser for multipart payloads — that
             // would produce bogus ARGS.
             self.process_multipart_body(content_type.as_deref());
-        } else if is_xml_content_type(&ct_lower) {
+        } else if self.autodetect_structured_bodies && is_xml_content_type(&ct_lower) {
             self.process_xml_body();
-        } else if is_json_content_type(&ct_lower) {
+        } else if self.autodetect_structured_bodies && is_json_content_type(&ct_lower) {
             // JSON bodies previously fell through to the urlencoded parser,
             // which extracts nothing usable from them -- so ARGS was empty and
             // rules like CRS 942100 (`SecRule ARGS "@detectSQLi"`) had nothing
@@ -440,6 +434,32 @@ impl Transaction {
                 error = ?self.request.body_error,
                 "multipart body could not be processed; REQBODY_ERROR is set"
             );
+        }
+    }
+
+    /// The body processor `ctl:requestBodyProcessor` selected, if any.
+    fn forced_body_processor(&self) -> Option<&'static str> {
+        let forced = self.controls.request_body_processor()?;
+        SUPPORTED_BODY_PROCESSORS
+            .iter()
+            .copied()
+            .find(|known| *known == forced)
+    }
+
+    /// Run the body processor called `processor` over the body.
+    fn run_body_processor(&mut self, processor: &str, content_type: &str) {
+        match processor {
+            "MULTIPART" => self.process_multipart_body(Some(content_type)),
+            "URLENCODED" => {
+                self.request.parse_form_body();
+                self.request.body_processor = "URLENCODED".to_string();
+            }
+            "JSON" => self.process_json_body(),
+            "XML" => self.process_xml_body(),
+            // The body as it is, for REQUEST_BODY.
+            "RAW" => self.request.body_processor = "RAW".to_string(),
+            // CtlDirective::parse admits no other value.
+            other => debug_assert!(false, "unsupported body processor: {other}"),
         }
     }
 
@@ -956,6 +976,10 @@ impl Transaction {
                         _ => false,
                     };
                     if !late {
+                        // REQBODY_PROCESSOR names the choice from here on.
+                        if let CtlDirective::RequestBodyProcessor(processor) = &directive {
+                            self.request.body_processor.clone_from(processor);
+                        }
                         self.controls.apply(directive);
                     }
                 }

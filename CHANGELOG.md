@@ -119,6 +119,18 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   keeps nothing, and a limit above the configured one does not enlarge the
   buffer (`Error::BodyStorageLimit`). `forceResponseBodyVariable=On` has the
   response body inspected whatever its media type.
+- `REQBODY_PROCESSOR` names `URLENCODED` or `MULTIPART` from the first
+  `Content-Type` header on, and the processor of a `ctl:requestBodyProcessor`
+  from the rule that sets it, so that phase 1 rules can read the choice (CRS
+  901340). `ctl:requestBodyProcessor=RAW` publishes the body without parsing
+  it. CRS conformance: 5,060 to 5,061 of 5,184.
+- `ModSecurity::set_autodetect_structured_request_bodies(false)` leaves the
+  JSON and XML body processors to `ctl:requestBodyProcessor`, as in Coraza.
+- With `CompileOptions::coraza_body_policy` a request body is inspected only
+  by a processor that was selected for it: a body of an unknown type is not
+  read as a form, `REQUEST_BODY` and `REQUEST_BODY_LENGTH` hold the body only
+  after `URLENCODED` or `RAW`, and `ctl:forceRequestBodyVariable=On` selects
+  `URLENCODED` for a body without a processor.
 
 ### Performance
 

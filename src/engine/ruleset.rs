@@ -270,6 +270,12 @@ pub struct CompileOptions {
     /// body is cut at the limit, and body bytes that arrive ahead of the
     /// headers are kept provisionally, until the header rules have settled
     /// the policy for them.
+    ///
+    /// A request body is inspected only by a body processor that was
+    /// selected for it: no body is read as a form because nothing else fits,
+    /// and `REQUEST_BODY` holds the body only after the URLENCODED or RAW
+    /// processor, which `ctl:forceRequestBodyVariable=On` selects for a body
+    /// without one.
     pub coraza_body_policy: bool,
 }
 

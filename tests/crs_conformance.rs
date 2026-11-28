@@ -85,7 +85,9 @@ use zentinel_modsec::ModSecurity;
 /// two).
 /// 5060: the multipart processor is v3's, with its strict checks and
 /// `MULTIPART_*` flags (920120 sixteen, 920121 one).
-const MIN_PASSING: u32 = 5060;
+/// 5061: REQBODY_PROCESSOR names the form processor the Content-Type selects
+/// from phase 1 on (1 case).
+const MIN_PASSING: u32 = 5061;
 
 /// Corpus stages that cannot be driven from here: an `encoded_request` payload,
 /// or an expectation that is not about rule IDs (`status`, `match_regex`).

@@ -83,15 +83,19 @@ pub enum CtlDirective {
     /// `ctl:forceResponseBodyVariable=On|Off`: inspect this response's body
     /// whatever its media type.
     ForceResponseBodyVariable(bool),
-    /// `ctl:requestBodyProcessor=URLENCODED|MULTIPART|JSON|XML`
+    /// `ctl:requestBodyProcessor=URLENCODED|MULTIPART|JSON|XML|RAW`
     RequestBodyProcessor(String),
     /// `ctl:forceRequestBodyVariable=On|Off`
     ///
-    /// Accepted with no effect. In ModSecurity it makes `REQUEST_BODY`
-    /// available when no body processor ran; this engine always exposes the
-    /// raw body as `REQUEST_BODY`, whichever processor ran or none, so the
-    /// directive is satisfied either way. `Off` does not hide it either:
-    /// removing an inspection target on request would only open a gap.
+    /// In ModSecurity it makes `REQUEST_BODY` available when no body
+    /// processor ran. This engine exposes the raw body as `REQUEST_BODY`
+    /// whichever processor ran or none, so the directive is satisfied either
+    /// way, and `Off` does not hide it either: removing an inspection target
+    /// on request would only open a gap.
+    ///
+    /// With Coraza's body policy `REQUEST_BODY` is filled by the URLENCODED
+    /// and RAW processors only, and `On` runs URLENCODED over a body no
+    /// processor was selected for.
     ForceRequestBodyVariable(bool),
     /// A directive this engine does not implement.
     ///
@@ -107,7 +111,8 @@ pub enum CtlDirective {
 }
 
 /// Body processors this engine can actually run.
-const SUPPORTED_BODY_PROCESSORS: &[&str] = &["URLENCODED", "MULTIPART", "JSON", "XML"];
+pub(super) const SUPPORTED_BODY_PROCESSORS: &[&str] =
+    &["URLENCODED", "MULTIPART", "JSON", "XML", "RAW"];
 
 impl CtlDirective {
     /// Interpret a parsed `ctl:` action.
@@ -234,7 +239,7 @@ impl CtlDirective {
                         directive,
                         value,
                         "requestBodyProcessor accepts only URLENCODED, MULTIPART, \
-                         JSON or XML",
+                         JSON, XML or RAW",
                     )
                 }
             }
@@ -342,6 +347,7 @@ pub struct TransactionControls {
     request_body_limit: Option<usize>,
     response_body_limit: Option<usize>,
     force_response_body_variable: bool,
+    force_request_body_variable: bool,
     request_body_processor: Option<String>,
     /// Unsupported directives already reported, so a rule that fires on every
     /// request does not produce a warning per request.
@@ -397,8 +403,7 @@ impl TransactionControls {
             CtlDirective::ResponseBodyLimit(limit) => self.response_body_limit = Some(limit),
             CtlDirective::ForceResponseBodyVariable(on) => self.force_response_body_variable = on,
             CtlDirective::RequestBodyProcessor(p) => self.request_body_processor = Some(p),
-            // REQUEST_BODY is always populated; see the variant's docs.
-            CtlDirective::ForceRequestBodyVariable(_) => {}
+            CtlDirective::ForceRequestBodyVariable(on) => self.force_request_body_variable = on,
             CtlDirective::Unsupported {
                 directive,
                 value,
@@ -610,6 +615,11 @@ impl TransactionControls {
     /// Whether the response body is inspected whatever its media type.
     pub fn force_response_body_variable(&self) -> bool {
         self.force_response_body_variable
+    }
+
+    /// Whether `ctl:forceRequestBodyVariable=On` is in force.
+    pub fn force_request_body_variable(&self) -> bool {
+        self.force_request_body_variable
     }
 
     /// Body processor forced by `ctl:requestBodyProcessor`, if any.

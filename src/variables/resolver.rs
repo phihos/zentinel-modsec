@@ -273,9 +273,8 @@ impl<'a> VariableResolver<'a> {
                     .sum();
                 scalar(visit, "ARGS_COMBINED_SIZE", size.to_string())
             }
-            // The raw body, always, whichever body processor ran or none.
-            // This is why ctl:forceRequestBodyVariable is accepted as a no-op.
-            // Only a ruleset that selected Coraza's body variables hides it.
+            // The raw body, whichever body processor ran or none, unless the
+            // ruleset follows Coraza and withholds it.
             VariableName::RequestBody => scalar(
                 visit,
                 "REQUEST_BODY",

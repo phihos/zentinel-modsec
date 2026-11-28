@@ -260,7 +260,8 @@ richer XPath expressions are reported when the rules load.
 ID). `FILES_SIZES` and `FILES_COMBINED_SIZE` are measured in bytes by the
 multipart processor. `REQUEST_BODY` always holds the raw body, whichever
 processor ran, so `ctl:forceRequestBodyVariable` is accepted and has nothing
-left to do.
+left to do, except with `CompileOptions::coraza_body_policy`, where only the
+`URLENCODED` and `RAW` processors fill it.
 
 ## CRS conformance
 
@@ -273,7 +274,7 @@ naming the rule IDs that must, or must not, appear in the log for a request.
 | | |
 |---|---|
 | Corpus | CRS `main` (4.31.0-dev), pinned commit in `.github/workflows/ci.yml` |
-| Passing | **5,060 of 5,184 runnable cases (97.6%)** (`MIN_PASSING`) |
+| Passing | **5,061 of 5,184 runnable cases (97.6%)** (`MIN_PASSING`) |
 
 ```bash
 mkdir -p test-rules
@@ -324,6 +325,7 @@ substitutes for the other.
 | `REQUEST_FILENAME`, `REQUEST_BASENAME`, `REQUEST_URI` URI-decoded, as v3 sets them | 5,029 |
 | `@rx` matches bytes with DOTALL, as PCRE without UTF | 5,043 |
 | Multipart processor follows v3, with `MULTIPART_STRICT_ERROR` and the `MULTIPART_*` flags | 5,060 |
+| `REQBODY_PROCESSOR` set from the Content-Type in phase 1 | 5,061 |
 
 Two of those were bypasses: the `+` encoding and the missing `=` each let a
 payload reach the application while the engine inspected nothing.

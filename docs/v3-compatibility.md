@@ -82,7 +82,7 @@ closed). A new divergence gets a row in the change that introduces it.
 | `ctl:ruleRemoveByTag` | Exact, case-sensitive tag comparison. | Compared through `containsTag`, macro-expanded. | Deliberate; every CRS use is a literal tag |
 | `ctl:auditEngine`, `ctl:auditLogParts` | Accepted, no effect, reported once at load. | Control the audit log. | Gap (no audit log) |
 | Rule messages (`Transaction::messages`, `RuleMessage::log_line`) | One per matched rule that is not `nolog`, written as `RuleMessage::_details` writes the fields this engine knows (`id`, `rev`, `msg`, `data`, `severity`, `ver`, `maturity`, `accuracy`, `tag`), in its order and with its escaping, then through `toHexIfNeeded` as `RuleMessage::log` sends it. The file, line, hostname, URI, unique id and reference, and the match description `RuleMessage::log` puts before them, are left to the embedding application. | `RuleMessage::log` (`rule_message.cc`) writes them all. | Deliberate |
-| `ctl:forceRequestBodyVariable` | Accepted, no effect: `REQUEST_BODY` always holds the raw body. | Not among the `ctl:` actions in `src/actions/ctl/` on `v3/master`. | Deliberate: CRS uses it |
+| `ctl:forceRequestBodyVariable` | Accepted, no effect: `REQUEST_BODY` always holds the raw body. With `CompileOptions::coraza_body_policy` it selects `URLENCODED` for a body without a processor, as in Coraza. | Not among the `ctl:` actions in `src/actions/ctl/` on `v3/master`. | Deliberate: CRS uses it |
 
 ## Matching v3 more closely
 

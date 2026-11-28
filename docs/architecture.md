@@ -73,7 +73,8 @@ a fresh `UNIQUE_ID` and an empty TX collection. Each `process_*` call runs one
 phase. Phase 2 first runs a request body processor: multipart, XML or JSON by
 `Content-Type`, otherwise form decoding, unless `ctl:requestBodyProcessor`
 forced one or `ctl:requestBodyAccess=Off` turned it off. `REQUEST_BODY` always
-holds the raw body.
+holds the raw body. `CompileOptions::coraza_body_policy` replaces this with
+Coraza's selection (`src/engine/transaction/body.rs`).
 
 **A phase** (`Transaction::run_phase`) walks the phase's rules in order. It
 stops early when the transaction already has an intervention or was allowed,

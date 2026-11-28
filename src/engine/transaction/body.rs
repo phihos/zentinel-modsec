@@ -1,7 +1,7 @@
 //! Body acquisition within the configured limits, and the order in which the
 //! header and body callbacks run.
 
-use super::Transaction;
+use super::{is_json_content_type, is_xml_content_type, Transaction};
 use crate::engine::body::{
     append_memory, BodyLimitAction, BodyState, BodyWriteResult, RequestSpool,
 };
@@ -221,6 +221,9 @@ impl Transaction {
         side.state_mut(self).processed = true;
         self.phase = phase;
         match side {
+            BodySide::Request if self.ordered_callbacks() => {
+                self.inspect_selected_request_body()?;
+            }
             BodySide::Request => {
                 self.read_request_spool()?;
                 self.inspect_request_body();
@@ -231,6 +234,47 @@ impl Transaction {
             }
         }
         self.run_callback(side)
+    }
+
+    /// Run the body processor Coraza selects over a request body: the one a
+    /// rule named, the form processor the first Content-Type named, JSON or
+    /// XML by Content-Type unless that is turned off, and URLENCODED for any
+    /// other body under `ctl:forceRequestBodyVariable=On`. A body without a
+    /// processor is not inspected and stays where it is kept.
+    fn inspect_selected_request_body(&mut self) -> Result<()> {
+        if self.request_body_buffered_len() == 0
+            || !self.request_body_accessible()
+            || self.engine_mode() == RuleEngineMode::Off
+        {
+            return Ok(());
+        }
+        let content_type = self
+            .request
+            .headers
+            .values("content-type")
+            .first()
+            .map_or("", String::as_str)
+            .to_string();
+        let media_type = content_type.trim_start().to_ascii_lowercase();
+        let header_processor = self.request.body_processor.as_str();
+        let processor = if let Some(forced) = self.forced_body_processor() {
+            forced
+        } else if header_processor == "MULTIPART" {
+            "MULTIPART"
+        } else if self.autodetect_structured_bodies && is_xml_content_type(&media_type) {
+            "XML"
+        } else if self.autodetect_structured_bodies && is_json_content_type(&media_type) {
+            "JSON"
+        } else if header_processor == "URLENCODED" || self.controls.force_request_body_variable() {
+            "URLENCODED"
+        } else {
+            return Ok(());
+        };
+        self.read_request_spool()?;
+        self.run_body_processor(processor, &content_type);
+        // Coraza fills REQUEST_BODY from these two processors only.
+        self.request.body_withheld = !matches!(processor, "URLENCODED" | "RAW");
+        Ok(())
     }
 
     /// Bring a request body kept in a temporary file back into memory, for
@@ -539,6 +583,30 @@ SecRule ARGS_POST:x "@streq attack" "id:2,phase:2,pass""#,
         assert_eq!(tx.request_body_buffered_len(), 8);
         tx.process_request_body().unwrap();
         assert_eq!(tx.matched_rules(), ["1", "2"]);
+    }
+
+    #[test]
+    fn a_body_without_a_processor_stays_in_its_file_and_raw_reads_it_in_full() {
+        for raw in [false, true] {
+            let rule = if raw {
+                r#"SecAction "id:1,phase:1,pass,ctl:requestBodyProcessor=RAW""#
+            } else {
+                ""
+            };
+            let engine = coraza(&format!(
+                "SecRequestBodyAccess On\nSecRequestBodyInMemoryLimit 2\n{rule}"
+            ));
+            let mut tx = engine.new_transaction();
+            tx.process_request_headers().unwrap();
+            for chunk in [b"one".as_slice(), &[255, 0, 128], b"two"] {
+                tx.write_request_body(chunk).unwrap();
+            }
+            tx.process_request_body().unwrap();
+            assert_eq!(tx.request_body_buffered_len(), 9);
+            assert_eq!(tx.request_spool.is_some(), !raw);
+            assert_eq!(tx.request.body_withheld, !raw);
+            assert_eq!(tx.request.body.len(), if raw { 9 } else { 0 });
+        }
     }
 
     #[test]

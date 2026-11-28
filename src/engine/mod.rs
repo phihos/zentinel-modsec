@@ -27,6 +27,8 @@ pub struct ModSecurity {
     ruleset: Arc<CompiledRuleset>,
     /// Default block status code.
     default_status: u16,
+    /// Whether a JSON or XML Content-Type selects that body processor.
+    autodetect_structured_bodies: bool,
 }
 
 impl ModSecurity {
@@ -35,6 +37,7 @@ impl ModSecurity {
         Self {
             ruleset: Arc::new(ruleset),
             default_status: 403,
+            autodetect_structured_bodies: true,
         }
     }
 
@@ -55,9 +58,21 @@ impl ModSecurity {
         self.default_status = status;
     }
 
+    /// Select the JSON and XML request body processors from the
+    /// Content-Type. On by default.
+    ///
+    /// Turned off, a JSON or XML body is processed as such only when a rule
+    /// asks for it with `ctl:requestBodyProcessor`, as in Coraza. Form and
+    /// multipart bodies are recognised either way.
+    pub fn set_autodetect_structured_request_bodies(&mut self, enabled: bool) {
+        self.autodetect_structured_bodies = enabled;
+    }
+
     /// Create a new transaction for processing a request.
     pub fn new_transaction(&self) -> Transaction {
-        Transaction::new(Arc::clone(&self.ruleset), self.default_status)
+        let mut tx = Transaction::new(Arc::clone(&self.ruleset), self.default_status);
+        tx.autodetect_structured_bodies = self.autodetect_structured_bodies;
+        tx
     }
 
     /// Get the ruleset.
