@@ -4,6 +4,15 @@ use super::{Action, OperatorSpec, VariableSpec};
 use crate::error::SourceLocation;
 use std::path::PathBuf;
 
+/// What happens to a body that reaches its configured limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyLimitAction {
+    /// Stop the transaction without keeping the chunk that reached the limit.
+    Reject,
+    /// Inspect the part within the limit and leave the rest to the connector.
+    ProcessPartial,
+}
+
 /// A parsed ModSecurity directive.
 #[derive(Debug, Clone)]
 pub enum Directive {
@@ -36,10 +45,28 @@ pub enum Directive {
     SecRequestBodyAccess(bool),
     /// SecResponseBodyAccess directive.
     SecResponseBodyAccess(bool),
+    /// SecArgumentsLimit directive - most arguments one collection holds.
+    SecArgumentsLimit(usize),
+    /// SecRequestBodyJsonDepthLimit directive.
+    SecRequestBodyJsonDepthLimit(usize),
+    /// SecResponseBodyJsonDepthLimit directive.
+    SecResponseBodyJsonDepthLimit(usize),
+    /// SecRequestBodyInMemoryLimit directive.
+    SecRequestBodyInMemoryLimit(usize),
     /// SecRequestBodyLimit directive.
     SecRequestBodyLimit(usize),
     /// SecResponseBodyLimit directive.
     SecResponseBodyLimit(usize),
+    /// SecRequestBodyLimitAction directive.
+    SecRequestBodyLimitAction(BodyLimitAction),
+    /// SecResponseBodyLimitAction directive.
+    SecResponseBodyLimitAction(BodyLimitAction),
+    /// SecUploadDir directive - where uploaded files are stored.
+    SecUploadDir(PathBuf),
+    /// SecResponseBodyMimeType directive - response media types to inspect.
+    SecResponseBodyMimeType(Vec<String>),
+    /// SecResponseBodyMimeTypesClear directive.
+    SecResponseBodyMimeTypesClear,
     /// Include directive - include another file.
     Include(PathBuf),
     /// Unknown directive (logged and skipped).

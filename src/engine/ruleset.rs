@@ -16,6 +16,7 @@ use crate::parser::{
 };
 use crate::transformations::TransformationPipeline;
 
+use super::body::BodyConfig;
 use super::operand_macro;
 use super::phase::Phase;
 use super::plan::RulePlan;
@@ -207,6 +208,8 @@ pub struct CompiledRuleset {
     plans: HashMap<Phase, Vec<RulePlan>>,
     /// The behaviors the caller selected when compiling.
     options: CompileOptions,
+    /// The body policy the configuration asks for.
+    body_config: BodyConfig,
 }
 
 /// Behaviors a connector can select when it compiles a ruleset.
@@ -256,6 +259,11 @@ pub struct CompileOptions {
     /// `FILES_COMBINED_SIZE` including form fields, part header names in
     /// canonical capitalization and quoted-printable content decoded.
     pub coraza_multipart: bool,
+    /// Leave bodies uninspected unless the configuration turns body access
+    /// on, bound them by Coraza's default limits, inspect a response body
+    /// only for a configured media type, and let a `SecResponseBodyMimeType`
+    /// replace the types configured before it.
+    pub coraza_body_policy: bool,
 }
 
 impl CompileOptions {
@@ -271,6 +279,7 @@ impl CompileOptions {
         coraza_target_exclusions: true,
         coraza_body_variables: true,
         coraza_multipart: true,
+        coraza_body_policy: true,
     };
 }
 
@@ -295,12 +304,18 @@ impl CompiledRuleset {
             initial_state: None,
             plans: HashMap::new(),
             options: CompileOptions::default(),
+            body_config: BodyConfig::default(),
         }
     }
 
     /// The behaviors this ruleset was compiled with.
     pub fn options(&self) -> CompileOptions {
         self.options
+    }
+
+    /// The body policy the configuration asks for.
+    pub fn body_config(&self) -> &BodyConfig {
+        &self.body_config
     }
 
     /// Load and compile rules from a file.
@@ -329,6 +344,9 @@ impl CompiledRuleset {
     ) -> Result<Self> {
         let mut ruleset = Self::new();
         ruleset.options = options;
+        if options.coraza_body_policy {
+            ruleset.body_config = BodyConfig::coraza();
+        }
         if options.coraza_rule_semantics {
             // Removals and action updates edit the rules declared before
             // them; nothing is left of either for the passes below.
@@ -529,12 +547,58 @@ impl CompiledRuleset {
                 Directive::SecMarker(marker) => {
                     ruleset.rules.add_marker(marker.name);
                 }
+                Directive::SecRequestBodyAccess(value) => {
+                    ruleset.body_config.request_access = value;
+                }
+                Directive::SecResponseBodyAccess(value) => {
+                    ruleset.body_config.response_access = value;
+                }
+                Directive::SecArgumentsLimit(value) => ruleset.body_config.argument_limit = value,
+                Directive::SecRequestBodyJsonDepthLimit(value) => {
+                    ruleset.body_config.request_json_depth_limit = value;
+                }
+                Directive::SecResponseBodyJsonDepthLimit(value) => {
+                    ruleset.body_config.response_json_depth_limit = value;
+                }
+                Directive::SecRequestBodyInMemoryLimit(value) => {
+                    ruleset.body_config.request_in_memory_limit = Some(value);
+                }
+                Directive::SecRequestBodyLimit(value) => ruleset.body_config.request_limit = value,
+                Directive::SecResponseBodyLimit(value) => {
+                    ruleset.body_config.response_limit = value;
+                }
+                Directive::SecRequestBodyLimitAction(value) => {
+                    ruleset.body_config.request_limit_action = value;
+                }
+                Directive::SecResponseBodyLimitAction(value) => {
+                    ruleset.body_config.response_limit_action = value;
+                }
+                Directive::SecUploadDir(dir) => {
+                    if !dir.is_dir() {
+                        return Err(Error::Config {
+                            message: format!("SecUploadDir {} is not a directory", dir.display()),
+                        });
+                    }
+                    ruleset.body_config.upload_dir = Some(dir);
+                }
+                Directive::SecResponseBodyMimeType(mut types) => {
+                    // ModSecurity adds to the configured types.
+                    if options.coraza_body_policy {
+                        ruleset.body_config.response_mime_types = types;
+                    } else {
+                        ruleset.body_config.response_mime_types.append(&mut types);
+                    }
+                }
+                Directive::SecResponseBodyMimeTypesClear => {
+                    ruleset.body_config.response_mime_types.clear();
+                }
                 _ => {
                     // Other directives (SecDefaultAction, etc.) handled elsewhere
                 }
             }
         }
 
+        ruleset.body_config.validate()?;
         apply_target_updates(&mut ruleset, &target_updates, options)?;
         ruleset.rules.resolve_skip_targets();
         report_unresolvable_operands(&unresolvable_operands);

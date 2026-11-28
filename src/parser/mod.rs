@@ -29,8 +29,8 @@ pub use action::{
     MetadataAction, SetVarSpec, SetVarValue,
 };
 pub use directive::{
-    Directive, RuleEngineMode, RuleIdSelector, SecAction, SecMarker, SecRule, UpdateActionById,
-    UpdateTargetById, UpdateTargetByTag,
+    BodyLimitAction, Directive, RuleEngineMode, RuleIdSelector, SecAction, SecMarker, SecRule,
+    UpdateActionById, UpdateTargetById, UpdateTargetByTag,
 };
 pub use lexer::{Lexer, Token, TokenKind};
 pub use operator::{OperatorName, OperatorSpec};
@@ -45,6 +45,9 @@ use std::path::{Path, PathBuf};
 // number is the one Coraza uses, applied to nesting so that any number of
 // sibling includes stays loadable.
 const MAX_INCLUDE_DEPTH: usize = 100;
+
+/// The largest body limit a configuration can name, in bytes.
+const MAX_BODY_LIMIT: usize = 1_073_741_824;
 
 /// Parser for ModSecurity configuration files.
 pub struct Parser {
@@ -204,6 +207,75 @@ impl Parser {
             "secruleupdatetargetbytag" => self.parse_secruleupdatetargetbytag(lexer),
             "secrequestbodyaccess" => self.parse_boolean_directive(lexer, "SecRequestBodyAccess"),
             "secresponsebodyaccess" => self.parse_boolean_directive(lexer, "SecResponseBodyAccess"),
+            "secargumentslimit" => {
+                self.parse_positive_limit(lexer, "SecArgumentsLimit", Directive::SecArgumentsLimit)
+            }
+            "secrequestbodyjsondepthlimit" => self.parse_positive_limit(
+                lexer,
+                "SecRequestBodyJsonDepthLimit",
+                Directive::SecRequestBodyJsonDepthLimit,
+            ),
+            "secresponsebodyjsondepthlimit" => self.parse_positive_limit(
+                lexer,
+                "SecResponseBodyJsonDepthLimit",
+                Directive::SecResponseBodyJsonDepthLimit,
+            ),
+            "secrequestbodyinmemorylimit" => self.parse_positive_limit(
+                lexer,
+                "SecRequestBodyInMemoryLimit",
+                Directive::SecRequestBodyInMemoryLimit,
+            ),
+            "secrequestbodylimit" => {
+                self.parse_body_limit(lexer, "SecRequestBodyLimit", Directive::SecRequestBodyLimit)
+            }
+            "secresponsebodylimit" => self.parse_body_limit(
+                lexer,
+                "SecResponseBodyLimit",
+                Directive::SecResponseBodyLimit,
+            ),
+            "secrequestbodylimitaction" => self.parse_body_limit_action(
+                lexer,
+                "SecRequestBodyLimitAction",
+                Directive::SecRequestBodyLimitAction,
+            ),
+            "secresponsebodylimitaction" => self.parse_body_limit_action(
+                lexer,
+                "SecResponseBodyLimitAction",
+                Directive::SecResponseBodyLimitAction,
+            ),
+            "secuploaddir" => {
+                let dir = self.expect_argument(lexer, "SecUploadDir")?;
+                if dir.is_empty() || self.peek_more_arguments(lexer) {
+                    return Err(Error::parse(
+                        "SecUploadDir requires one directory",
+                        self.location.to_string(),
+                    ));
+                }
+                Ok(Directive::SecUploadDir(dir.into()))
+            }
+            "secresponsebodymimetype" => {
+                let mut types = Vec::new();
+                while self.peek_more_arguments(lexer) {
+                    let argument = self.expect_argument(lexer, "SecResponseBodyMimeType")?;
+                    types.extend(argument.split_whitespace().map(str::to_owned));
+                }
+                if types.is_empty() {
+                    return Err(Error::parse(
+                        "SecResponseBodyMimeType requires a MIME type",
+                        self.location.to_string(),
+                    ));
+                }
+                Ok(Directive::SecResponseBodyMimeType(types))
+            }
+            "secresponsebodymimetypesclear" => {
+                if self.peek_more_arguments(lexer) {
+                    return Err(Error::parse(
+                        "SecResponseBodyMimeTypesClear takes no arguments",
+                        self.location.to_string(),
+                    ));
+                }
+                Ok(Directive::SecResponseBodyMimeTypesClear)
+            }
             "include" => self.parse_include(lexer),
             // Recognized engine-config/metadata directives that have no effect on
             // rule evaluation — skip quietly rather than warning.
@@ -451,6 +523,65 @@ impl Parser {
         lexer
             .peek()
             .is_some_and(|c| c != '\r' && c != '#' && !lexer::is_line_terminator(c))
+    }
+
+    /// Parse a directive whose one argument is a positive count.
+    fn parse_positive_limit(
+        &mut self,
+        lexer: &mut Lexer,
+        name: &str,
+        directive: fn(usize) -> Directive,
+    ) -> Result<Directive> {
+        let value = self.expect_argument(lexer, name)?;
+        value
+            .parse::<usize>()
+            .ok()
+            .filter(|limit| *limit > 0 && !self.peek_more_arguments(lexer))
+            .map(directive)
+            .ok_or_else(|| {
+                Error::parse(
+                    format!("{name} requires a positive integer"),
+                    self.location.to_string(),
+                )
+            })
+    }
+
+    /// Parse the byte count of a request or response body limit.
+    fn parse_body_limit(
+        &mut self,
+        lexer: &mut Lexer,
+        name: &str,
+        directive: fn(usize) -> Directive,
+    ) -> Result<Directive> {
+        let text = self.expect_argument(lexer, name)?;
+        text.parse::<usize>()
+            .ok()
+            .filter(|limit| (1..=MAX_BODY_LIMIT).contains(limit))
+            .map(directive)
+            .ok_or_else(|| {
+                Error::parse(
+                    format!("{name} requires a byte count between 1 and {MAX_BODY_LIMIT}"),
+                    self.location.to_string(),
+                )
+            })
+    }
+
+    /// Parse what a body limit does once it is reached.
+    fn parse_body_limit_action(
+        &mut self,
+        lexer: &mut Lexer,
+        name: &str,
+        directive: fn(BodyLimitAction) -> Directive,
+    ) -> Result<Directive> {
+        let text = self.expect_argument(lexer, name)?;
+        match text.to_ascii_lowercase().as_str() {
+            "reject" => Ok(directive(BodyLimitAction::Reject)),
+            "processpartial" => Ok(directive(BodyLimitAction::ProcessPartial)),
+            _ => Err(Error::parse(
+                format!("{name} accepts Reject or ProcessPartial"),
+                self.location.to_string(),
+            )),
+        }
     }
 
     /// Parse a boolean directive (On/Off).

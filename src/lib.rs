@@ -57,7 +57,7 @@ pub mod variables;
 
 // Re-export main types at crate root
 pub use engine::ruleset::{CompileOptions, CompiledRuleset, Rules};
-pub use engine::{Intervention, ModSecurity, Transaction};
+pub use engine::{BodyConfig, BodyLimitAction, Intervention, ModSecurity, Transaction};
 pub use error::{Error, Result};
 
 /// Protocol version for compatibility tracking

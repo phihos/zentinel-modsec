@@ -61,6 +61,27 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   `RequestData::parse_coraza_multipart_body` does the same without a ruleset,
   and `RequestData::parse_multipart_body_bytes` takes the Content-Type of the
   default processor as bytes.
+  Coraza does. `FILES` and `FILES_NAMES` hold their values without a key and
+  name a match `FILES` or `FILES_NAMES` alone, `FILES_SIZES` is keyed by
+  filename, `FILES_COMBINED_SIZE` includes the content of form fields, part
+  header names in `MULTIPART_PART_HEADERS` are in canonical capitalization,
+  and a part with `Content-Transfer-Encoding: quoted-printable` is decoded
+  and loses that header, as Go's `mime/multipart` reads it; content that
+  cannot be decoded sets `REQBODY_ERROR`.
+  `RequestData::parse_coraza_multipart_body` does the same without a ruleset.
+- `CompiledRuleset::body_config()` exposes the body policy of a
+  configuration as a `BodyConfig`. `SecRequestBodyLimit`,
+  `SecResponseBodyLimit`, `SecRequestBodyLimitAction`,
+  `SecResponseBodyLimitAction`, `SecRequestBodyInMemoryLimit`,
+  `SecResponseBodyMimeType`, `SecResponseBodyMimeTypesClear`,
+  `SecArgumentsLimit`, `SecRequestBodyJsonDepthLimit`,
+  `SecResponseBodyJsonDepthLimit` and `SecUploadDir` are parsed and validated
+  for it instead of being skipped. With nothing configured the policy is
+  ModSecurity's, bodies inspected and unbounded;
+  `CompileOptions::coraza_body_policy` starts from Coraza's defaults, where
+  body access is off, and lets a `SecResponseBodyMimeType` replace the types
+  configured before it. `SecArgumentsLimit`, the JSON depth limits and
+  `SecUploadDir` are exposed and not applied yet.
 
 ### Performance
 

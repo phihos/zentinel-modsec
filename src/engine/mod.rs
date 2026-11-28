@@ -1,5 +1,6 @@
 //! Transaction engine for ModSecurity rule processing.
 
+mod body;
 pub mod chain;
 pub mod control;
 pub mod intervention;
@@ -11,6 +12,7 @@ pub mod ruleset;
 pub mod scoring;
 pub mod transaction;
 
+pub use body::{BodyConfig, BodyLimitAction};
 pub use control::{CtlDirective, TransactionControls};
 pub use intervention::{Intervention, RuleMessage};
 pub use ruleset::{CompileOptions, CompiledRuleset, Rules};

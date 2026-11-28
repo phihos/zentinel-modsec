@@ -178,9 +178,12 @@ async fn waf(
 **Directives:** `SecRule`, `SecAction`, `SecMarker`, `SecRuleEngine`,
 `SecDefaultAction`, `SecRuleRemoveById`, `SecRuleRemoveByTag`,
 `SecRuleRemoveByMsg`, `SecRuleUpdateTargetById`, `SecRuleUpdateTargetByTag`,
-`SecRequestBodyAccess`, `SecResponseBodyAccess`, `SecDataset`, `Include`. Other directives, including
-`SecRuleUpdateActionById`, `SecRequestBodyLimit` and `SecResponseBodyLimit`,
-are logged and skipped. `SecRuleUpdateActionById` is applied, as Coraza applies
+`SecRequestBodyAccess`, `SecResponseBodyAccess`, `SecDataset`, `Include`. The body directives
+(`SecRequestBodyLimit`, `SecResponseBodyLimit`, their `LimitAction`s,
+`SecRequestBodyInMemoryLimit`, `SecResponseBodyMimeType`,
+`SecResponseBodyMimeTypesClear`, `SecArgumentsLimit`, the JSON depth limits and
+`SecUploadDir`) are read into `CompiledRuleset::body_config()`. Other
+directives, including `SecRuleUpdateActionById`, are logged and skipped. `SecRuleUpdateActionById` is applied, as Coraza applies
 it, when the ruleset is compiled with `CompileOptions::coraza_rule_semantics`.
 
 A relative `Include` is tried as given, relative to the working directory, and
