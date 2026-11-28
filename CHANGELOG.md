@@ -11,6 +11,10 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 
 ### Added
 
+- With `CompileOptions::coraza_rule_semantics`, a disruptive action answers
+  the status Coraza would: `status:0` names no status, so `deny,status:0`
+  answers 403 and `block,status:0` the default status; `redirect` keeps only
+  301, 302, 303 and 307; and `drop` without a status answers 0.
 - `SecDataset`, `@pmFromDataset` and `@ipMatchFromDataset`, as in Coraza. A
   dataset is a named list of records, given on the directive's line or one per
   line between backticks, and an operator reads the dataset declared under
@@ -54,6 +58,12 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 
 ### Changed
 
+- **`status` sets the response status of a rule that redirects or drops.**
+  As in ModSecurity v3 (`actions/disruptive/redirect.cc`, `drop.cc`),
+  `redirect` answers a status from 301 to 307 that the rule names and 302
+  otherwise, and `drop` answers the status the rule names. Both ignored it:
+  `redirect` always answered 302 and `drop` 444, which `drop` still answers
+  without a status. `ActionResult::status` carries the named status.
 - Skip impossible phrase searches on short ASCII targets and recognize dotted argument names when ruling out phrase and regex matches.
 
 ## [0.14.0] - 2026-11-28

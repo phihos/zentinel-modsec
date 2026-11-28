@@ -1,6 +1,8 @@
 //! Compiled ruleset for efficient rule matching.
 
-use crate::actions::{execute_actions_without_metadata, rule_metadata, ActionResult, RuleMetadata};
+use crate::actions::{
+    execute_actions_without_metadata, rule_metadata, ActionResult, DisruptiveOutcome, RuleMetadata,
+};
 use crate::error::Result;
 use crate::operators::schema::SchemaOperator;
 use crate::operators::{compile_operator, compile_with_dataset, NoMatchOperator, Operator};
@@ -219,8 +221,9 @@ pub struct CompileOptions {
     /// Treat macro-like text in a regex operand as part of the regex.
     pub literal_regex_arguments: bool,
     /// Validate rule defaults and expose normalized request URIs as Coraza
-    /// does, apply `SecRuleUpdateActionById`, and let a `SecRuleRemoveBy*`
-    /// remove only the rules declared before it.
+    /// does, apply `SecRuleUpdateActionById`, let a `SecRuleRemoveBy*` remove
+    /// only the rules declared before it, and answer the status Coraza would
+    /// for `status:0`, `redirect` and `drop`.
     pub coraza_rule_semantics: bool,
     /// Fail the load for a `@validateSchema` argument that is not a JSON
     /// Schema file, instead of keeping the rule as one that never matches.
@@ -401,7 +404,7 @@ impl CompiledRuleset {
                         tags: extract_tags(&rule.actions),
                         multi_match: has_multi_match(&rule.actions),
                         skip_after_index: None,
-                        on_match: execute_actions_without_metadata(&rule.actions, None),
+                        on_match: on_match(&rule.actions, options),
                         metadata: rule_metadata(&rule.actions),
                         actions: rule.actions,
                         is_chain,
@@ -442,7 +445,7 @@ impl CompiledRuleset {
                         tags: extract_tags(&sec_action.actions),
                         multi_match: has_multi_match(&sec_action.actions),
                         skip_after_index: None,
-                        on_match: execute_actions_without_metadata(&sec_action.actions, None),
+                        on_match: on_match(&sec_action.actions, options),
                         metadata: rule_metadata(&sec_action.actions),
                         is_chain: links && has_chain(&sec_action.actions),
                         actions: sec_action.actions,
@@ -878,6 +881,36 @@ fn report_unsupported_xml_selectors(variables: &[VariableSpec], rule_id: &Option
              will match nothing"
         );
     }
+}
+
+/// What a match of a rule with these actions does.
+///
+/// Coraza differs from ModSecurity v3 in the status a disruptive action
+/// answers: `status:0` names no status, a `redirect` keeps only 301, 302,
+/// 303 and 307, and a `drop` with no status answers 0, not 444.
+fn on_match(actions: &[Action], options: CompileOptions) -> ActionResult {
+    if !options.coraza_rule_semantics {
+        return execute_actions_without_metadata(actions, None);
+    }
+    let is_status = |a: &Action| matches!(a, Action::Metadata(MetadataAction::Status(_)));
+    let names_zero = matches!(
+        actions.iter().rev().find(|a| is_status(a)),
+        Some(Action::Metadata(MetadataAction::Status(0)))
+    );
+    let mut result = if names_zero {
+        let unnamed: Vec<Action> = actions.iter().filter(|a| !is_status(a)).cloned().collect();
+        execute_actions_without_metadata(&unnamed, None)
+    } else {
+        execute_actions_without_metadata(actions, None)
+    };
+    match result.disruptive {
+        Some(DisruptiveOutcome::Redirect(_)) => {
+            result.status = result.status.filter(|s| matches!(s, 301 | 302 | 303 | 307));
+        }
+        Some(DisruptiveOutcome::Drop) => result.status = Some(result.status.unwrap_or(0)),
+        _ => {}
+    }
+    result
 }
 
 /// Whether the operand is expanded for every evaluation. A dataset name is

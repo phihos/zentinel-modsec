@@ -953,6 +953,9 @@ impl Transaction {
                             if should_block {
                                 let mut intervention =
                                     Intervention::redirect(url.clone(), phase, rule.id.clone());
+                                if let Some(status) = acting_rule.on_match.status {
+                                    intervention.status = status;
+                                }
                                 intervention.add_metadata(metadata());
                                 self.intervention = Some(intervention);
                                 return Ok(());
@@ -961,6 +964,9 @@ impl Transaction {
                         DisruptiveOutcome::Drop => {
                             if should_block {
                                 let mut intervention = Intervention::drop(phase, rule.id.clone());
+                                if let Some(status) = acting_rule.on_match.status {
+                                    intervention.status = status;
+                                }
                                 intervention.add_metadata(metadata());
                                 self.intervention = Some(intervention);
                                 return Ok(());

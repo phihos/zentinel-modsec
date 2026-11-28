@@ -33,6 +33,9 @@ pub struct ActionResult {
     /// Collected rather than applied here: they change engine state that lives
     /// on the transaction, which this function has no access to.
     pub control_ops: Vec<ControlAction>,
+    /// The status a `redirect` or `drop` answers in place of its usual one.
+    /// A deny carries its status in [`DisruptiveOutcome::Deny`].
+    pub status: Option<u16>,
 }
 
 impl Default for ActionResult {
@@ -44,6 +47,7 @@ impl Default for ActionResult {
             captures: Vec::new(),
             metadata: RuleMetadata::default(),
             control_ops: Vec::new(),
+            status: None,
         }
     }
 }
@@ -194,12 +198,18 @@ pub fn execute_actions_without_metadata(
 
     // `status` names the response status of a rule that denies. `block` denies
     // here, so it takes the status too; without one it keeps the default.
+    // `drop` answers the status as well, and `redirect` only one from 301 to
+    // 307 (`actions/disruptive/redirect.cc`).
     if let Some(status) = status {
-        if matches!(
-            result.disruptive,
-            Some(DisruptiveOutcome::Deny(_) | DisruptiveOutcome::Block)
-        ) {
-            result.disruptive = Some(DisruptiveOutcome::Deny(status));
+        match result.disruptive {
+            Some(DisruptiveOutcome::Deny(_) | DisruptiveOutcome::Block) => {
+                result.disruptive = Some(DisruptiveOutcome::Deny(status));
+            }
+            Some(DisruptiveOutcome::Redirect(_)) if (301..=307).contains(&status) => {
+                result.status = Some(status);
+            }
+            Some(DisruptiveOutcome::Drop) => result.status = Some(status),
+            _ => {}
         }
     }
 
