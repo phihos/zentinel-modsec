@@ -113,6 +113,12 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   status and protocol and runs phase 3 in one call. `RESPONSE_PROTOCOL` and
   `RESPONSE_CONTENT_LENGTH`, the number of body bytes under inspection, are
   resolved.
+- `ctl:responseBodyAccess`, `ctl:requestBodyLimit`, `ctl:responseBodyLimit`
+  and `ctl:forceResponseBodyVariable` set the body policy of the transaction
+  they run in. A limit applies when set before the body's own phase; zero
+  keeps nothing, and a limit above the configured one does not enlarge the
+  buffer (`Error::BodyStorageLimit`). `forceResponseBodyVariable=On` has the
+  response body inspected whatever its media type.
 
 ### Performance
 

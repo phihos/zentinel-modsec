@@ -947,7 +947,17 @@ impl Transaction {
                 // whether that rule blocks. The links' ctl held so far, then
                 // this rule's own.
                 for ctl in held_controls.into_iter().chain(&on_match.control_ops) {
-                    self.controls.apply(CtlDirective::parse(ctl));
+                    let directive = CtlDirective::parse(ctl);
+                    // A body limit set once the body is in has nothing left
+                    // to bound.
+                    let late = match directive {
+                        CtlDirective::RequestBodyLimit(_) => phase > Phase::RequestHeaders,
+                        CtlDirective::ResponseBodyLimit(_) => phase > Phase::ResponseHeaders,
+                        _ => false,
+                    };
+                    if !late {
+                        self.controls.apply(directive);
+                    }
                 }
 
                 // Handle flow control

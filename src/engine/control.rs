@@ -72,6 +72,17 @@ pub enum CtlDirective {
     },
     /// `ctl:requestBodyAccess=On|Off`
     RequestBodyAccess(bool),
+    /// `ctl:responseBodyAccess=On|Off`
+    ResponseBodyAccess(bool),
+    /// `ctl:requestBodyLimit=BYTES`: how much of this request's body is
+    /// kept, within what `SecRequestBodyLimit` allows. Zero keeps none.
+    RequestBodyLimit(usize),
+    /// `ctl:responseBodyLimit=BYTES`: how much of this response's body is
+    /// kept, within what `SecResponseBodyLimit` allows. Zero keeps none.
+    ResponseBodyLimit(usize),
+    /// `ctl:forceResponseBodyVariable=On|Off`: inspect this response's body
+    /// whatever its media type.
+    ForceResponseBodyVariable(bool),
     /// `ctl:requestBodyProcessor=URLENCODED|MULTIPART|JSON|XML`
     RequestBodyProcessor(String),
     /// `ctl:forceRequestBodyVariable=On|Off`
@@ -181,6 +192,36 @@ impl CtlDirective {
                     directive,
                     value,
                     "requestBodyAccess accepts only On or Off",
+                ),
+            },
+
+            "responsebodyaccess" => match value.to_ascii_lowercase().as_str() {
+                "on" => CtlDirective::ResponseBodyAccess(true),
+                "off" => CtlDirective::ResponseBodyAccess(false),
+                _ => CtlDirective::unsupported(
+                    directive,
+                    value,
+                    "responseBodyAccess accepts only On or Off",
+                ),
+            },
+
+            "requestbodylimit" | "responsebodylimit" => match value.parse::<usize>() {
+                Ok(limit) if directive.eq_ignore_ascii_case("requestBodyLimit") => {
+                    CtlDirective::RequestBodyLimit(limit)
+                }
+                Ok(limit) => CtlDirective::ResponseBodyLimit(limit),
+                Err(_) => {
+                    CtlDirective::unsupported(directive, value, "a body limit is a number of bytes")
+                }
+            },
+
+            "forceresponsebodyvariable" => match value.to_ascii_lowercase().as_str() {
+                "on" => CtlDirective::ForceResponseBodyVariable(true),
+                "off" => CtlDirective::ForceResponseBodyVariable(false),
+                _ => CtlDirective::unsupported(
+                    directive,
+                    value,
+                    "forceResponseBodyVariable accepts only On or Off",
                 ),
             },
 
@@ -297,6 +338,10 @@ pub struct TransactionControls {
     /// (`ARGS:/^token_/`), as Coraza accepts.
     regex_targets: bool,
     request_body_access: Option<bool>,
+    response_body_access: Option<bool>,
+    request_body_limit: Option<usize>,
+    response_body_limit: Option<usize>,
+    force_response_body_variable: bool,
     request_body_processor: Option<String>,
     /// Unsupported directives already reported, so a rule that fires on every
     /// request does not produce a warning per request.
@@ -347,6 +392,10 @@ impl TransactionControls {
                 }
             }
             CtlDirective::RequestBodyAccess(on) => self.request_body_access = Some(on),
+            CtlDirective::ResponseBodyAccess(on) => self.response_body_access = Some(on),
+            CtlDirective::RequestBodyLimit(limit) => self.request_body_limit = Some(limit),
+            CtlDirective::ResponseBodyLimit(limit) => self.response_body_limit = Some(limit),
+            CtlDirective::ForceResponseBodyVariable(on) => self.force_response_body_variable = on,
             CtlDirective::RequestBodyProcessor(p) => self.request_body_processor = Some(p),
             // REQUEST_BODY is always populated; see the variant's docs.
             CtlDirective::ForceRequestBodyVariable(_) => {}
@@ -540,6 +589,27 @@ impl TransactionControls {
     /// says about it.
     pub fn request_body_access_or(&self, configured: bool) -> bool {
         self.request_body_access.unwrap_or(configured)
+    }
+
+    /// Whether the response body is inspected, given what the configuration
+    /// says about it.
+    pub fn response_body_access_or(&self, configured: bool) -> bool {
+        self.response_body_access.unwrap_or(configured)
+    }
+
+    /// The request body limit set by `ctl:requestBodyLimit`, if any.
+    pub fn request_body_limit(&self) -> Option<usize> {
+        self.request_body_limit
+    }
+
+    /// The response body limit set by `ctl:responseBodyLimit`, if any.
+    pub fn response_body_limit(&self) -> Option<usize> {
+        self.response_body_limit
+    }
+
+    /// Whether the response body is inspected whatever its media type.
+    pub fn force_response_body_variable(&self) -> bool {
+        self.force_response_body_variable
     }
 
     /// Body processor forced by `ctl:requestBodyProcessor`, if any.

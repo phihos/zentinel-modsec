@@ -99,7 +99,10 @@ impl BodySide {
 /// The policy in force for one direction's body.
 struct BodyPolicy {
     accessible: bool,
+    /// How much of the body this transaction keeps.
     limit: usize,
+    /// How much of a body the configuration allows to keep.
+    storage: usize,
     action: BodyLimitAction,
 }
 
@@ -139,17 +142,22 @@ impl Transaction {
 
     /// Whether the response body is inspected in this transaction.
     pub fn response_body_accessible(&self) -> bool {
-        self.ruleset.body_config().response_access
+        self.controls
+            .response_body_access_or(self.ruleset.body_config().response_access)
     }
 
     /// Whether the response is of a media type whose body is inspected:
-    /// one `SecResponseBodyMimeType` names. With none configured ModSecurity
-    /// inspects every response body and Coraza none.
+    /// one `SecResponseBodyMimeType` names, or any once a rule has set
+    /// `ctl:forceResponseBodyVariable=On`. With no type configured
+    /// ModSecurity inspects every response body and Coraza none.
     ///
     /// Valid once the response headers are in. A connector can skip
     /// [`write_response_body`](Self::write_response_body) for a response
     /// this says no to.
     pub fn response_body_processable(&self) -> bool {
+        if self.controls.force_response_body_variable() {
+            return true;
+        }
         let types = &self.ruleset.body_config().response_mime_types;
         if types.is_empty() {
             return !self.ruleset.options().coraza_body_policy;
@@ -270,14 +278,16 @@ impl Transaction {
 
     fn body_policy(&self, side: BodySide) -> BodyPolicy {
         let config = self.ruleset.body_config();
-        let (accessible, limit, action) = match side {
+        let (accessible, local, storage, action) = match side {
             BodySide::Request => (
                 self.request_body_accessible(),
+                self.controls.request_body_limit(),
                 config.request_limit,
                 config.request_limit_action,
             ),
             BodySide::Response => (
                 self.response_body_accessible(),
+                self.controls.response_body_limit(),
                 config.response_limit,
                 config.response_limit_action,
             ),
@@ -285,7 +295,8 @@ impl Transaction {
         let mode = self.engine_mode();
         BodyPolicy {
             accessible: accessible && mode != RuleEngineMode::Off,
-            limit,
+            limit: local.unwrap_or(storage),
+            storage,
             // A rule may have switched the transaction to detection only.
             action: if mode == RuleEngineMode::DetectionOnly {
                 BodyLimitAction::ProcessPartial
@@ -319,7 +330,12 @@ impl Transaction {
                 direction: side.name(),
             });
         }
-        if processed || self.intervention.is_some() || limit_reached {
+        if processed || self.intervention.is_some() || limit_reached || policy.limit == 0 {
+            // A limit of zero keeps nothing and is no error.
+            result.limit_reached |= policy.limit == 0;
+            if pending_headers && result.limit_reached && !data.is_empty() {
+                side.state_mut(self).pending_discarded = true;
+            }
             return Ok(result);
         }
         let current = side.buffered_len(self);
@@ -335,10 +351,20 @@ impl Transaction {
             result.limit_reached && !pending_headers && policy.action == BodyLimitAction::Reject;
         if !reject {
             let consumed = data.len().min(remaining);
+            if consumed > policy.storage.saturating_sub(current) {
+                if result.limit_reached {
+                    *side.data_error_mut(self) = true;
+                }
+                return Err(Error::BodyStorageLimit {
+                    direction: side.name(),
+                    limit: policy.storage,
+                });
+            }
             let bytes = &data[..consumed];
+            let capacity = policy.limit.min(policy.storage);
             match side {
-                BodySide::Request => self.append_request_body_within(bytes, policy.limit)?,
-                BodySide::Response => append_memory(&mut self.response.body, bytes, policy.limit)?,
+                BodySide::Request => self.append_request_body_within(bytes, capacity)?,
+                BodySide::Response => append_memory(&mut self.response.body, bytes, capacity)?,
             }
             result.consumed = consumed;
         }
@@ -348,6 +374,7 @@ impl Transaction {
             state.limit_reached = true;
             if pending_headers {
                 state.pending_reject_length = Some(current);
+                state.pending_discarded = result.consumed < data.len();
             } else {
                 self.finish_at_limit(side, policy)?;
                 result.inspection_complete = ordered && side.state(self).processed;
@@ -392,15 +419,31 @@ impl Transaction {
         let length = side.buffered_len(self);
         let state = side.state_mut(self);
         let previous = state.pending_reject_length.take();
-        if !policy.accessible {
+        let discarded = std::mem::take(&mut state.pending_discarded);
+        if !policy.accessible || policy.limit == 0 {
             state.limit_reached = false;
             *side.data_error_mut(self) = false;
             side.truncate(self, 0);
             return Ok(());
         }
         if length < policy.limit {
+            // The header rules raised the limit. What was offered and not
+            // kept meanwhile cannot be had back.
+            if discarded && self.intervention.is_none() {
+                let state = side.state_mut(self);
+                state.failure = Some(
+                    "header rules raised the limit after provisional body bytes were discarded"
+                        .into(),
+                );
+                return side.check_failure(state);
+            }
+            if previous.is_some() {
+                side.state_mut(self).limit_reached = false;
+                *side.data_error_mut(self) = false;
+            }
             return Ok(());
         }
+        let state = side.state_mut(self);
         state.limit_reached = true;
         *side.data_error_mut(self) = true;
         let retained = if policy.action == BodyLimitAction::Reject {

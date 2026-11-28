@@ -154,6 +154,16 @@ pub enum Error {
     #[error("request body spool I/O failed: {0}")]
     BodySpoolIo(#[source] std::io::Error),
 
+    /// A `ctl:` body limit above the configured one let through a write
+    /// that the configured limit has no room for.
+    #[error("cannot buffer {direction} body beyond the configured limit of {limit} bytes")]
+    BodyStorageLimit {
+        /// `request` or `response`.
+        direction: &'static str,
+        /// The configured limit.
+        limit: usize,
+    },
+
     /// A header or body callback failed earlier and is not run again.
     #[error("previous {direction} callback failed: {message}")]
     BodyCallbackFailed {

@@ -193,6 +193,8 @@ pub(crate) struct BodyState {
     /// How much was kept before the chunk that reached the limit ahead of
     /// the header rules, to go back to if the limit turns out to reject.
     pub pending_reject_length: Option<usize>,
+    /// Bytes were offered ahead of the header rules and not kept.
+    pub pending_discarded: bool,
 }
 
 #[cfg(test)]
