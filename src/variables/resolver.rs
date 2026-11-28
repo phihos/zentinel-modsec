@@ -1,6 +1,6 @@
 //! Variable resolution engine.
 
-use super::collection::{HashMapCollection, MemberName, ReceivedName};
+use super::collection::{folded_key, HashMapCollection, MemberName, ReceivedName};
 use super::{RequestData, ResponseData, TxCollection};
 use crate::parser::{Selection, VariableName, VariableSpec, XmlTarget};
 use std::borrow::Cow;
@@ -286,7 +286,8 @@ impl<'a> VariableResolver<'a> {
         let request: &'a RequestData = self.request;
         let headers = &request.headers;
         if headers.is_named() {
-            named_members(&mut visit, "REQUEST_HEADERS", headers.named_values(lowered));
+            let entries = headers.named_values(&folded_key(lowered));
+            named_members(&mut visit, "REQUEST_HEADERS", entries);
         } else {
             let values = headers.keyed_values(lowered);
             keyed(&mut visit, "REQUEST_HEADERS", key, values);
@@ -392,15 +393,23 @@ impl<'a> VariableResolver<'a> {
                         name.source = source;
                         visit(name, value)
                     };
-                    visit_names(&mut visit, &[collection], "ARGS_NAMES", selection);
+                    visit_names(&mut visit, &[collection], "ARGS_NAMES", selection, true);
                 }
             }
-            VariableName::ArgsGetNames => {
-                visit_names(visit, &[&request.args_get], "ARGS_GET_NAMES", selection)
-            }
-            VariableName::ArgsPostNames => {
-                visit_names(visit, &[&request.args_post], "ARGS_POST_NAMES", selection)
-            }
+            VariableName::ArgsGetNames => visit_names(
+                visit,
+                &[&request.args_get],
+                "ARGS_GET_NAMES",
+                selection,
+                true,
+            ),
+            VariableName::ArgsPostNames => visit_names(
+                visit,
+                &[&request.args_post],
+                "ARGS_POST_NAMES",
+                selection,
+                true,
+            ),
             VariableName::RequestHeaders => {
                 visit_collection(visit, &request.headers, "REQUEST_HEADERS", selection, true)
             }
@@ -409,6 +418,7 @@ impl<'a> VariableResolver<'a> {
                 &[&request.headers],
                 "REQUEST_HEADERS_NAMES",
                 selection,
+                false,
             ),
             VariableName::RequestCookies => {
                 visit_collection(visit, &request.cookies, "REQUEST_COOKIES", selection, false)
@@ -418,6 +428,7 @@ impl<'a> VariableResolver<'a> {
                 &[&request.cookies],
                 "REQUEST_COOKIES_NAMES",
                 selection,
+                false,
             ),
 
             // Multipart body processor results
@@ -460,7 +471,7 @@ impl<'a> VariableResolver<'a> {
                 visit_collection(visit, &request.files, "FILES", selection, false)
             }
             VariableName::FilesNames => {
-                visit_names(visit, &[&request.files], "FILES_NAMES", selection)
+                visit_names(visit, &[&request.files], "FILES_NAMES", selection, false)
             }
             VariableName::FilesSizes => {
                 visit_collection(visit, &request.files_sizes, "FILES_SIZES", selection, false)
@@ -628,6 +639,7 @@ impl<'a> VariableResolver<'a> {
                 &[&response.headers],
                 "RESPONSE_HEADERS_NAMES",
                 selection,
+                false,
             ),
 
             // TX collection
@@ -713,8 +725,9 @@ impl<'a> VariableResolver<'a> {
         let Some(values) = request.xml_values() else {
             return;
         };
-        for (name, value) in values.iter() {
-            let Some(path) = name.strip_prefix("xml.") else {
+        // The path as the body wrote it, not the key it is folded to.
+        for (name, value) in values.named_entries() {
+            let Some(path) = name.name().strip_prefix("xml.") else {
                 continue;
             };
             // An XML element name cannot begin with `@`, so `.@` only ever
@@ -772,7 +785,9 @@ fn visit_named_collection<'s>(
     selection: &'s Option<Selection>,
 ) {
     match selection {
-        Some(Selection::Key(key)) => named_members(visit, prefix, collection.named_values(key)),
+        Some(Selection::Key(key)) => {
+            named_members(visit, prefix, collection.named_values(&folded_key(key)))
+        }
         Some(Selection::Regex(pattern)) => {
             named_members(visit, prefix, collection.named_entries_regex(pattern))
         }
@@ -783,15 +798,21 @@ fn visit_named_collection<'s>(
 /// Visit a `*_NAMES` collection: the values are the keys of the backing
 /// collection(s), one entry per stored value (duplicates preserved,
 /// matching ModSecurity).
+///
+/// In a collection that folds its keys the values are the names as they
+/// arrived, and a key selects the names stored under it: under the key as
+/// written with `exact_key`, as Coraza reads the names of arguments, under
+/// the key folded otherwise.
 fn visit_names<'s>(
     visit: &mut impl FnMut(ResolvedName<'s>, Cow<'s, str>),
     collections: &[&'s HashMapCollection],
     prefix: &'static str,
     selection: &Option<Selection>,
+    exact_key: bool,
 ) {
     for collection in collections {
         if collection.is_named() {
-            visit_received_names(visit, collection, prefix, selection);
+            visit_received_names(visit, collection, prefix, selection, exact_key);
             continue;
         }
         for (key, _) in collection.iter() {
@@ -821,14 +842,21 @@ fn visit_received_names<'s>(
     collection: &'s HashMapCollection,
     prefix: &'static str,
     selection: &Option<Selection>,
+    exact_key: bool,
 ) {
-    for (name, _) in collection.named_entries() {
-        if selects_name(selection, name.key()) {
+    let mut names = |entries: &mut dyn Iterator<Item = (MemberName<'s>, &'s str)>| {
+        for (name, _) in entries {
             visit(
                 ResolvedName::named(prefix, name),
                 Cow::Borrowed(name.name()),
             );
         }
+    };
+    match selection {
+        Some(Selection::Key(key)) if exact_key => names(&mut collection.named_values(key)),
+        Some(Selection::Key(key)) => names(&mut collection.named_values(&folded_key(key))),
+        Some(Selection::Regex(pattern)) => names(&mut collection.named_entries_regex(pattern)),
+        None => names(&mut collection.named_entries()),
     }
 }
 

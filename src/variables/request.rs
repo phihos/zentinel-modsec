@@ -396,7 +396,14 @@ impl RequestData {
             return false;
         }
         self.body_processor = "MULTIPART".to_string();
-        self.args_post = parsed.fields;
+        if self.args_post.is_named() {
+            self.args_post.clear();
+            for (name, value) in parsed.fields.iter() {
+                self.args_post.add(name.to_owned(), value.to_owned());
+            }
+        } else {
+            self.args_post = parsed.fields;
+        }
         self.files = parsed.files;
         self.files_names = parsed.file_names;
         self.files_sizes = parsed.file_sizes;

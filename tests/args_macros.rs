@@ -6,16 +6,48 @@ use zentinel_modsec::variables::Collection;
 use zentinel_modsec::{CompiledRuleset, ModSecurity};
 
 fn coraza(config: &str) -> ModSecurity {
-    let mut parser = Parser::new();
-    parser.parse(config).unwrap();
     let options = CompileOptions {
         coraza_rule_semantics: true,
         substring_within: true,
         ..CompileOptions::default()
     };
+    compiled(config, options)
+}
+
+fn compiled(config: &str, options: CompileOptions) -> ModSecurity {
+    let mut parser = Parser::new();
+    parser.parse(config).unwrap();
     ModSecurity::new(
         CompiledRuleset::compile_with_options(parser.into_directives(), options).unwrap(),
     )
+}
+
+#[test]
+fn merged_args_use_first_value_in_get_then_post_order_with_folded_keys() {
+    let rules = r#"SecRuleEngine DetectionOnly
+SecAction "id:1,phase:2,pass,setvar:tx.merged=%{ARGS.foo},setvar:tx.get=%{args_get.foo},setvar:tx.post=%{ArGs_PoSt.foo},setvar:tx.upper=%{ARGS.Foo}""#;
+    let caseless = CompileOptions {
+        caseless_member_keys: true,
+        ..CompileOptions::default()
+    };
+    for (options, upper) in [(caseless, "first"), (CompileOptions::default(), "upper")] {
+        let mut tx = compiled(rules, options).new_transaction();
+        tx.process_uri("/?foo=first&foo=second&Foo=upper", "POST", "HTTP/1.1")
+            .unwrap();
+        tx.add_request_header("Content-Type", "application/x-www-form-urlencoded")
+            .unwrap();
+        tx.append_request_body(b"foo=third").unwrap();
+        tx.process_request_headers().unwrap();
+        tx.process_request_body().unwrap();
+        for (key, value) in [
+            ("merged", "first"),
+            ("get", "first"),
+            ("post", "third"),
+            ("upper", upper),
+        ] {
+            assert_eq!(tx.tx().get(key), Some(vec![value]));
+        }
+    }
 }
 
 #[test]

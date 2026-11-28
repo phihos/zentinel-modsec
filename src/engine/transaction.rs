@@ -133,9 +133,12 @@ enum TargetName<'n, 'a> {
 }
 
 impl TargetName<'_, '_> {
-    fn rendered(&self) -> String {
+    /// The name the match is reported under. `coraza` is whether a count
+    /// is named as Coraza names it.
+    fn rendered(&self, coraza: bool) -> String {
         match self {
             Self::Value(name) => name.reported(),
+            Self::Count(spec) if coraza => spec.coraza_counted_name(),
             Self::Count(spec) => spec.counted_name(),
         }
     }
@@ -266,6 +269,12 @@ impl Transaction {
         };
         if ruleset.options().multiphase {
             controls.split_argument_targets();
+        }
+        if ruleset.options().caseless_member_keys {
+            request.args_get = HashMapCollection::named();
+            request.args_post = HashMapCollection::named();
+            request.cookies = HashMapCollection::named();
+            controls.fold_member_keys();
         }
         let mut tx = Self {
             ruleset,
@@ -1476,7 +1485,7 @@ impl Transaction {
 
             if final_match {
                 let matched = MatchedVariable {
-                    name: name.rendered(),
+                    name: name.rendered(self.ruleset.options().caseless_member_keys),
                     // ModSecurity's MATCHED_VAR is the *variable's* value, not
                     // the portion the operator hit. The portion is reported
                     // separately, since an audit log wants both: the value to

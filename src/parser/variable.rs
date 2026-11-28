@@ -3,8 +3,9 @@
 //! Optimized with perfect hash function for O(1) variable name lookup.
 
 use crate::error::{Error, Result};
-use crate::variables::KeyRegex;
+use crate::variables::{folded_key, KeyRegex};
 use phf::phf_map;
+use std::borrow::Cow;
 
 /// A variable specification in a SecRule.
 #[derive(Debug, Clone)]
@@ -29,6 +30,35 @@ impl VariableSpec {
             None => variable.to_owned(),
             Some(Selection::Key(key)) => format!("{variable}:{key}"),
             Some(Selection::Regex(pattern)) => format!("{variable}:regex({})", pattern.as_str()),
+        }
+    }
+
+    /// The name Coraza reports a count of this target under: the target
+    /// without its `&`, a regular expression between its slashes, and the
+    /// selection in lower case unless it selects arguments.
+    pub fn coraza_counted_name(&self) -> String {
+        let variable = self.name.seclang_name();
+        let selection = match &self.selection {
+            None => return variable.to_owned(),
+            Some(Selection::Key(key)) => Cow::Borrowed(key.as_str()),
+            Some(Selection::Regex(pattern)) => Cow::Owned(format!("/{}/", pattern.as_str())),
+        };
+        if self.name.holds_arguments() {
+            format!("{variable}:{selection}")
+        } else {
+            format!("{variable}:{}", folded_key(&selection))
+        }
+    }
+
+    /// Write the keys this target leaves out as collections that fold
+    /// their keys store them, so that `!ARGS:Ärger` leaves out `ärger`.
+    pub fn fold_excluded_keys(&mut self) {
+        for exclusion in &mut self.exclusions {
+            if let Some(ExcludedMember::Key(key)) = &mut exclusion.member {
+                if let Cow::Owned(folded) = folded_key(key) {
+                    *key = folded;
+                }
+            }
         }
     }
 

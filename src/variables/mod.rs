@@ -12,6 +12,7 @@ mod resolver;
 mod response;
 mod tx;
 
+pub(crate) use collection::folded_key;
 pub use collection::{
     ByteCollection, BytePair, Collection, HashMapCollection, MutableCollection, NamedBytes,
 };

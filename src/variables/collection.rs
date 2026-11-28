@@ -531,14 +531,14 @@ impl HashMapCollection {
             .flat_map(|(key, values)| named_values(key, values))
     }
 
-    /// The values under the key `name` folds to, each with the name it
-    /// arrived under.
+    /// The values under `key`, which is folded already, each with the name
+    /// it arrived under.
     pub(crate) fn named_values<'a>(
         &'a self,
-        name: &str,
+        key: &str,
     ) -> impl Iterator<Item = (MemberName<'a>, &'a str)> {
         self.data
-            .get_key_value(&*self.key_of(name))
+            .get_key_value(key)
             .into_iter()
             .flat_map(|(key, values)| named_values(key, values))
     }

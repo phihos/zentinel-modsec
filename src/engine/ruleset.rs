@@ -414,6 +414,17 @@ pub struct CompileOptions {
     /// reports the name in lower case, or as the rule's target wrote it.
     /// A header is found whatever case a rule names it in either way.
     pub received_header_names: bool,
+    /// Find an argument or a cookie whatever case a rule names it in
+    /// (`ARGS:id` selects `ID`), as headers are found, and report it under
+    /// the name it was received with. The request stores them under their
+    /// names in lower case: a regular expression selects by that key, and
+    /// `ARGS_NAMES:id` and its two halves by the key exactly as written.
+    ///
+    /// A count is named as Coraza names it: the target without its
+    /// ampersand, a regular expression between slashes
+    /// (`REQUEST_COOKIES:/^sid/`), and the selection in lower case unless
+    /// it selects arguments.
+    pub caseless_member_keys: bool,
 }
 
 impl CompileOptions {
@@ -442,6 +453,7 @@ impl CompileOptions {
         byte_regex: true,
         coraza_transformations: true,
         received_header_names: true,
+        caseless_member_keys: true,
     };
 
     /// The operator these options have in place of the one `name` and
@@ -634,6 +646,11 @@ impl CompiledRuleset {
                         rule.variables
                             .iter_mut()
                             .for_each(VariableSpec::match_key_case);
+                    }
+                    if options.caseless_member_keys {
+                        rule.variables
+                            .iter_mut()
+                            .for_each(VariableSpec::fold_excluded_keys);
                     }
                     // A chained rule inherits the phase of its chain starter.
                     // ModSecurity does not allow a `phase` action on

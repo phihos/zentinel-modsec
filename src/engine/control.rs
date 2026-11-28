@@ -26,9 +26,11 @@
 //! [`CompileOptions::audit_controls`](super::ruleset::CompileOptions::audit_controls)
 //! a transaction keeps what the two say for it ([`AuditEngineMode`]).
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use crate::parser::{ControlAction, Selection, VariableSpec};
+use crate::variables::folded_key;
 
 use super::ruleset::RuleEngineMode;
 
@@ -402,6 +404,9 @@ pub struct TransactionControls {
     /// Whether a removed `ARGS` or `ARGS_NAMES` target is removed as its
     /// query string and body halves, the targets a multiphase ruleset reads.
     split_arguments: bool,
+    /// Whether the collections fold their keys, so that a removed target
+    /// names a member in whatever case it is written.
+    folded_keys: bool,
     request_body_access: Option<bool>,
     response_body_access: Option<bool>,
     request_body_limit: Option<usize>,
@@ -474,8 +479,19 @@ impl TransactionControls {
         self.split_arguments = true;
     }
 
+    /// Take a removed target written in any case from collections that
+    /// fold their keys.
+    pub fn fold_member_keys(&mut self) {
+        self.folded_keys = true;
+    }
+
     /// The targets a removal of `spec` takes.
-    fn removed_specs(&self, spec: VariableSpec) -> Vec<VariableSpec> {
+    fn removed_specs(&self, mut spec: VariableSpec) -> Vec<VariableSpec> {
+        if let (true, Some(Selection::Key(key))) = (self.folded_keys, &mut spec.selection) {
+            if let Cow::Owned(folded) = folded_key(key) {
+                *key = folded;
+            }
+        }
         if self.split_arguments {
             super::ruleset::split_target(spec).collect()
         } else {
