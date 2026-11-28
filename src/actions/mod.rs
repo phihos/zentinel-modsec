@@ -61,6 +61,10 @@ pub enum DisruptiveOutcome {
     Block,
     /// Allow the request.
     Allow,
+    /// Allow the rest of the phase (`allow:phase`).
+    AllowPhase,
+    /// Allow the rest of the request phases (`allow:request`).
+    AllowRequest,
     /// Redirect to URL.
     Redirect(String),
     /// Pass (continue but mark as matched).
@@ -221,9 +225,9 @@ fn execute_disruptive(action: &DisruptiveAction) -> DisruptiveOutcome {
     match action {
         DisruptiveAction::Deny => DisruptiveOutcome::Deny(403),
         DisruptiveAction::Block => DisruptiveOutcome::Block,
-        DisruptiveAction::Allow | DisruptiveAction::AllowPhase | DisruptiveAction::AllowRequest => {
-            DisruptiveOutcome::Allow
-        }
+        DisruptiveAction::Allow => DisruptiveOutcome::Allow,
+        DisruptiveAction::AllowPhase => DisruptiveOutcome::AllowPhase,
+        DisruptiveAction::AllowRequest => DisruptiveOutcome::AllowRequest,
         DisruptiveAction::Pass => DisruptiveOutcome::Pass,
         DisruptiveAction::Drop => DisruptiveOutcome::Drop,
         DisruptiveAction::Redirect(url) => DisruptiveOutcome::Redirect(url.clone()),

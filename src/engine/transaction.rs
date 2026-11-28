@@ -70,8 +70,10 @@ pub struct Transaction {
     default_status: u16,
     /// The rules that matched, published as their ids.
     matched_rules: Records<RuleAt>,
-    /// Allow flag (skip further processing).
-    allowed: bool,
+    /// The last phase an `allow` leaves unevaluated, if a rule allowed the
+    /// transaction: the logging phase for `allow`, the request body phase
+    /// for `allow:request`.
+    allow_through: Option<Phase>,
     /// Matched variables for current rule evaluation.
     matched_vars: Vec<(String, String)>,
     /// The messages of the rules that matched (`RuleMessage`).
@@ -235,7 +237,7 @@ impl Transaction {
             intervention: None,
             default_status,
             matched_rules: Records::default(),
-            allowed: false,
+            allow_through: None,
             matched_vars: Vec::new(),
             messages: Records::default(),
             captures: Vec::new(),
@@ -661,7 +663,11 @@ impl Transaction {
     /// still waits for its variable and value (see [`OpenRecord`]).
     fn run_rules(&mut self, phase: Phase, open_record: &mut Option<OpenRecord>) -> Result<()> {
         let untouched = std::mem::take(&mut self.untouched);
-        if self.allowed || self.intervention.is_some() {
+        // The logging phase runs for a transaction a rule intervened in, as
+        // in ModSecurity: it is where a ruleset reports what it found.
+        if self.allow_through.is_some_and(|last| phase <= last)
+            || (self.intervention.is_some() && phase != Phase::Logging)
+        {
             return Ok(());
         }
 
@@ -1081,55 +1087,68 @@ impl Transaction {
                     if !should_block {
                         self.report_detection(outcome, acting_rule.on_match.status, phase);
                     }
+                    let coraza = self.ruleset.options().coraza_rule_semantics;
 
-                    match outcome {
-                        DisruptiveOutcome::Deny(status) => {
-                            if should_block {
-                                let mut intervention =
-                                    Intervention::deny(*status, phase, rule.id.clone());
-                                intervention.add_metadata(metadata());
-                                self.intervention = Some(intervention);
-                                return Ok(());
-                            }
-                        }
-                        DisruptiveOutcome::Block => {
-                            if should_block {
-                                let mut intervention =
-                                    Intervention::deny(self.default_status, phase, rule.id.clone());
-                                intervention.add_metadata(metadata());
-                                self.intervention = Some(intervention);
-                                return Ok(());
-                            }
+                    let intervention = match outcome {
+                        DisruptiveOutcome::Deny(status) => should_block
+                            .then(|| Intervention::deny(*status, phase, rule.id.clone())),
+                        DisruptiveOutcome::Block => should_block.then(|| {
+                            Intervention::deny(self.default_status, phase, rule.id.clone())
+                        }),
+                        // Coraza allows nothing in an engine that only
+                        // detects.
+                        DisruptiveOutcome::Allow
+                        | DisruptiveOutcome::AllowPhase
+                        | DisruptiveOutcome::AllowRequest
+                            if coraza && !should_block =>
+                        {
+                            None
                         }
                         DisruptiveOutcome::Allow => {
-                            self.allowed = true;
+                            self.allow_through = Some(Phase::Logging);
                             return Ok(());
                         }
-                        DisruptiveOutcome::Redirect(url) => {
-                            if should_block {
-                                let mut intervention =
-                                    Intervention::redirect(url.clone(), phase, rule.id.clone());
-                                if let Some(status) = acting_rule.on_match.status {
-                                    intervention.status = status;
-                                }
-                                intervention.add_metadata(metadata());
-                                self.intervention = Some(intervention);
+                        // The rest of this phase.
+                        DisruptiveOutcome::AllowPhase => return Ok(()),
+                        // The rest of the request phases; in a later phase
+                        // there is nothing left to allow.
+                        DisruptiveOutcome::AllowRequest => {
+                            if phase.is_request_phase() {
+                                self.allow_through = Some(Phase::RequestBody);
                                 return Ok(());
                             }
+                            None
                         }
-                        DisruptiveOutcome::Drop => {
-                            if should_block {
-                                let mut intervention = Intervention::drop(phase, rule.id.clone());
-                                if let Some(status) = acting_rule.on_match.status {
-                                    intervention.status = status;
-                                }
-                                intervention.add_metadata(metadata());
-                                self.intervention = Some(intervention);
-                                return Ok(());
+                        DisruptiveOutcome::Redirect(url) => should_block.then(|| {
+                            let mut intervention =
+                                Intervention::redirect(url.clone(), phase, rule.id.clone());
+                            if let Some(status) = acting_rule.on_match.status {
+                                intervention.status = status;
                             }
-                        }
-                        DisruptiveOutcome::Pass => {
-                            // Continue processing
+                            intervention
+                        }),
+                        DisruptiveOutcome::Drop => should_block.then(|| {
+                            let mut intervention = Intervention::drop(phase, rule.id.clone());
+                            if let Some(status) = acting_rule.on_match.status {
+                                intervention.status = status;
+                            }
+                            intervention
+                        }),
+                        // Continue processing
+                        DisruptiveOutcome::Pass => None,
+                    };
+                    if let Some(mut intervention) = intervention {
+                        intervention.add_metadata(metadata());
+                        if coraza && phase == Phase::Logging {
+                            // Coraza answers for the last rule that
+                            // intervened while logging, and logs on.
+                            self.intervention = Some(intervention);
+                        } else {
+                            // The logging phase also runs for a transaction
+                            // that was answered already, and that answer
+                            // stands.
+                            self.intervention.get_or_insert(intervention);
+                            return Ok(());
                         }
                     }
                 }

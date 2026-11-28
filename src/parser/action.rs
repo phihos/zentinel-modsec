@@ -355,7 +355,18 @@ fn parse_single_action(input: &str) -> Result<Action> {
         "deny" => Ok(Action::Disruptive(DisruptiveAction::Deny)),
         "block" => Ok(Action::Disruptive(DisruptiveAction::Block)),
         "pass" => Ok(Action::Disruptive(DisruptiveAction::Pass)),
-        "allow" => Ok(Action::Disruptive(DisruptiveAction::Allow)),
+        "allow" => {
+            let argument = argument.as_deref().unwrap_or_default().trim();
+            let scope = argument
+                .strip_prefix('\'')
+                .and_then(|value| value.strip_suffix('\''))
+                .unwrap_or(argument);
+            Ok(Action::Disruptive(match scope {
+                "phase" => DisruptiveAction::AllowPhase,
+                "request" => DisruptiveAction::AllowRequest,
+                _ => DisruptiveAction::Allow,
+            }))
+        }
         "drop" => Ok(Action::Disruptive(DisruptiveAction::Drop)),
         "redirect" => {
             let url = argument.ok_or_else(|| Error::InvalidActionArgument {

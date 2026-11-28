@@ -282,6 +282,9 @@ pub struct CompileOptions {
     /// only the rules declared before it, and answer the status Coraza would
     /// for `status:0`, `redirect` and `drop`. The `ctl` of a chain link runs
     /// as the link matches, whether or not the chain completes.
+    /// A rule that intervenes in the logging phase replaces the answer of
+    /// the transaction and the phase goes on, and an `allow` does nothing
+    /// while the engine only detects.
     pub coraza_rule_semantics: bool,
     /// Fail the load for a `@validateSchema` argument that is not a JSON
     /// Schema file, instead of keeping the rule as one that never matches.

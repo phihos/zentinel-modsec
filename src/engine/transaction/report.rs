@@ -359,7 +359,10 @@ impl Transaction {
             DisruptiveOutcome::Drop => {
                 status.unwrap_or_else(|| Intervention::drop(phase, None).status)
             }
-            DisruptiveOutcome::Allow | DisruptiveOutcome::Pass => return,
+            DisruptiveOutcome::Allow
+            | DisruptiveOutcome::AllowPhase
+            | DisruptiveOutcome::AllowRequest
+            | DisruptiveOutcome::Pass => return,
         };
         self.reporting.detection_only_status.get_or_insert(status);
     }
