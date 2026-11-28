@@ -251,7 +251,7 @@ SecRule ARGS:q "@streq tea" "id:4,phase:2,pass,msg:'body %{MATCHED_VAR}'"
             messages,
             [
                 ("1", "initial"),
-                ("2", "&Tx"),
+                ("2", "TX:missing"),
                 ("3", "header tea"),
                 ("4", "body tea")
             ]

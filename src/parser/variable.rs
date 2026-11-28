@@ -20,6 +20,18 @@ pub struct VariableSpec {
 }
 
 impl VariableSpec {
+    /// The name a count of this target (`&ARGS:id`) is reported under: the
+    /// target without its `&`, as ModSecurity v3 names it, with a regular
+    /// expression as `ARGS:regex(^id)`.
+    pub fn counted_name(&self) -> String {
+        let variable = self.name.seclang_name();
+        match &self.selection {
+            None => variable.to_owned(),
+            Some(Selection::Key(key)) => format!("{variable}:{key}"),
+            Some(Selection::Regex(pattern)) => format!("{variable}:regex({})", pattern.as_str()),
+        }
+    }
+
     /// Compare the argument keys a regex selects or excludes
     /// case-sensitively, as Coraza does. Any other collection keeps the
     /// caseless comparison.
@@ -514,8 +526,32 @@ impl VariableName {
     }
 }
 
-/// Perfect hash map for O(1) variable name lookup.
-static VARIABLE_MAP: phf::Map<&'static str, VariableName> = phf_map! {
+/// The variable names of the rule language, each with its variant: the
+/// perfect hash map the parser reads a name with, and the name a variant
+/// is reported under.
+macro_rules! variable_names {
+    ($($label:literal => VariableName::$variant:ident),* $(,)?) => {
+        static VARIABLE_MAP: phf::Map<&'static str, VariableName> = phf_map! {
+            $($label => VariableName::$variant),*
+        };
+
+        impl VariableName {
+            /// The name a rule writes this variable with.
+            pub fn seclang_name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $label,)*
+                    // Variants no rule can name.
+                    Self::InboundAnomalyScore => "INBOUND_ANOMALY_SCORE",
+                    Self::MultipartStrictCheck => "MULTIPART_STRICT_ERROR",
+                    Self::OutboundAnomalyScore => "OUTBOUND_ANOMALY_SCORE",
+                    Self::WebserverErrorLog => "WEBSERVER_ERROR_LOG",
+                }
+            }
+        }
+    };
+}
+
+variable_names! {
     "ARGS" => VariableName::Args,
     "ARGS_GET" => VariableName::ArgsGet,
     "ARGS_POST" => VariableName::ArgsPost,
@@ -610,7 +646,7 @@ static VARIABLE_MAP: phf::Map<&'static str, VariableName> = phf_map! {
     "MULTIPART_NAME" => VariableName::MultipartName,
     "MULTIPART_FILENAME" => VariableName::MultipartFilename,
     "MULTIPART_DUPLICATE_PART_HEADER" => VariableName::MultipartDuplicatePartHeader,
-};
+}
 
 impl VariableName {
     /// Parse a variable name from a string (O(1) lookup).

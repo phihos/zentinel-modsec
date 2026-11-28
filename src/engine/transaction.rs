@@ -26,7 +26,7 @@ use super::scoring::ANOMALY_SCORE;
 use crate::actions::{DisruptiveOutcome, FlowOutcome, SetVarOp as RuleSetVar, SetVarOperation};
 use crate::error::Result;
 use crate::operators::{compile_operator, Operator};
-use crate::parser::{Action, ControlAction, DataAction, OperatorName, OperatorSpec, VariableName};
+use crate::parser::{Action, ControlAction, DataAction, OperatorName, OperatorSpec, VariableSpec};
 use crate::variables::{
     Collection, HashMapCollection, MutableCollection, RequestData, ResolvedName, ResponseData,
     TxCollection, VariableResolver, CAPTURE_KEYS,
@@ -129,14 +129,14 @@ enum TargetName<'n, 'a> {
     /// A resolved variable value.
     Value(&'n ResolvedName<'a>),
     /// The count of a `&VARIABLE` target.
-    Count(VariableName),
+    Count(&'a VariableSpec),
 }
 
 impl TargetName<'_, '_> {
     fn rendered(&self) -> String {
         match self {
             Self::Value(name) => name.reported(),
-            Self::Count(variable) => format!("&{variable:?}"),
+            Self::Count(spec) => spec.counted_name(),
         }
     }
 }
@@ -1563,7 +1563,7 @@ impl Transaction {
                 Some(TargetPlan::Resolver) | None => resolver.visit(spec, each),
             }
             if spec.count_mode {
-                test(TargetName::Count(spec.name), &count.to_string());
+                test(TargetName::Count(spec), &count.to_string());
             }
         }
 
