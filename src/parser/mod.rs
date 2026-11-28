@@ -395,13 +395,17 @@ impl Parser {
         }))
     }
 
-    /// Resolve a relative data-file argument (`@pmFromFile`/`@ipMatchFromFile`)
-    /// against the directory of the file currently being parsed, matching how
-    /// ModSecurity/CRS reference their `.data` files.
+    /// Resolve a relative data-file argument (`@pmFromFile`/`@ipMatchFromFile`
+    /// and their short names `@pmf`/`@ipMatchF`) against the directory of the
+    /// file currently being parsed, matching how ModSecurity/CRS reference
+    /// their `.data` files.
     fn resolve_operator_file_path(&self, operator: &mut OperatorSpec) -> Result<()> {
         if !matches!(
             operator.name,
-            OperatorName::PmFromFile | OperatorName::IpMatchFromFile
+            OperatorName::PmFromFile
+                | OperatorName::Pmf
+                | OperatorName::IpMatchFromFile
+                | OperatorName::IpMatchF
         ) {
             return Ok(());
         }

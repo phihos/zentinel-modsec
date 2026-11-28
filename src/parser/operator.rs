@@ -26,7 +26,7 @@ pub enum OperatorName {
     Pm,
     /// Phrase match from file.
     PmFromFile,
-    /// Phrase match (alias).
+    /// Phrase match from file (short name).
     Pmf,
     /// Phrase match against a named dataset.
     PmFromDataset,
@@ -96,7 +96,7 @@ pub enum OperatorName {
     IpMatch,
     /// IP address match from file.
     IpMatchFromFile,
-    /// IP address match (alias).
+    /// IP address match from file (short name).
     IpMatchF,
     /// IP address match against a named dataset.
     IpMatchFromDataset,

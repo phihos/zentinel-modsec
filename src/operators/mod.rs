@@ -78,8 +78,10 @@ pub(crate) fn compile_with_dataset(
             argument,
             regex_multi_line,
         )?)),
-        OperatorName::Pm | OperatorName::Pmf => Ok(Arc::new(PmOperator::new(argument)?)),
-        OperatorName::PmFromFile => Ok(Arc::new(PmOperator::from_file(argument)?)),
+        OperatorName::Pm => Ok(Arc::new(PmOperator::new(argument)?)),
+        OperatorName::PmFromFile | OperatorName::Pmf => {
+            Ok(Arc::new(PmOperator::from_file(argument)?))
+        }
         OperatorName::Contains => Ok(Arc::new(ContainsOperator::new(argument))),
         OperatorName::BeginsWith => Ok(Arc::new(BeginsWithOperator::new(argument))),
         OperatorName::EndsWith => Ok(Arc::new(EndsWithOperator::new(argument))),
@@ -93,10 +95,10 @@ pub(crate) fn compile_with_dataset(
         OperatorName::DetectXss => Ok(Arc::new(DetectXssOperator)),
         OperatorName::ValidateUrlEncoding => Ok(Arc::new(ValidateUrlEncodingOperator)),
         OperatorName::ValidateUtf8Encoding => Ok(Arc::new(ValidateUtf8EncodingOperator)),
-        OperatorName::IpMatch | OperatorName::IpMatchF => {
-            Ok(Arc::new(IpMatchOperator::new(argument)?))
+        OperatorName::IpMatch => Ok(Arc::new(IpMatchOperator::new(argument)?)),
+        OperatorName::IpMatchFromFile | OperatorName::IpMatchF => {
+            Ok(Arc::new(IpMatchOperator::from_file(argument)?))
         }
-        OperatorName::IpMatchFromFile => Ok(Arc::new(IpMatchOperator::from_file(argument)?)),
         OperatorName::ValidateNid => Ok(Arc::new(ValidateNidOperator::new(argument)?)),
         OperatorName::NoMatch => Ok(Arc::new(NoMatchOperator)),
         OperatorName::UnconditionalMatch => Ok(Arc::new(UnconditionalMatchOperator)),
