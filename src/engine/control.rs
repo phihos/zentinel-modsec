@@ -399,6 +399,9 @@ pub struct TransactionControls {
     /// Whether a removed target may select keys with a regular expression
     /// (`ARGS:/^token_/`), as Coraza accepts.
     regex_targets: bool,
+    /// Whether a removed `ARGS` or `ARGS_NAMES` target is removed as its
+    /// query string and body halves, the targets a multiphase ruleset reads.
+    split_arguments: bool,
     request_body_access: Option<bool>,
     response_body_access: Option<bool>,
     request_body_limit: Option<usize>,
@@ -465,6 +468,21 @@ impl TransactionControls {
         selected
     }
 
+    /// Take a removed `ARGS` or `ARGS_NAMES` target out of the rules of a
+    /// multiphase ruleset, which read the two halves of either.
+    pub fn split_argument_targets(&mut self) {
+        self.split_arguments = true;
+    }
+
+    /// The targets a removal of `spec` takes.
+    fn removed_specs(&self, spec: VariableSpec) -> Vec<VariableSpec> {
+        if self.split_arguments {
+            super::ruleset::split_target(spec).collect()
+        } else {
+            vec![spec]
+        }
+    }
+
     /// Apply a directive to this transaction.
     ///
     /// Later directives win over earlier ones for single-valued settings;
@@ -476,7 +494,9 @@ impl TransactionControls {
             CtlDirective::RuleRemoveById(mut ranges) => self.removed_rules.append(&mut ranges),
             CtlDirective::RuleRemoveTargetById { rule_id, target } => {
                 if let Some(spec) = self.parse_target("ruleRemoveTargetById", &rule_id, &target) {
-                    self.removed_targets.push((rule_id, spec));
+                    for spec in self.removed_specs(spec) {
+                        self.removed_targets.push((rule_id.clone(), spec));
+                    }
                 }
             }
             CtlDirective::RuleRemoveByTag(tag) => {
@@ -495,7 +515,10 @@ impl TransactionControls {
                     return;
                 }
                 if let Some(spec) = self.parse_target("ruleRemoveTargetByTag", &tag, &target) {
-                    self.removed_targets_by_tag.push((tag, target, spec));
+                    for spec in self.removed_specs(spec) {
+                        self.removed_targets_by_tag
+                            .push((tag.clone(), target.clone(), spec));
+                    }
                 }
             }
             CtlDirective::RequestBodyAccess(on) => self.request_body_access = Some(on),

@@ -101,6 +101,9 @@ pub(super) struct RulePlan {
     /// Lengths below which a value of a narrow alphabet cannot match, as it
     /// stands before the rule's transformations.
     pub(super) too_short: Option<TooShort>,
+    /// Whether the rule is a link of a chain that a multiphase ruleset
+    /// evaluates in more than one phase.
+    pub(super) repeated_chain: bool,
 }
 
 /// What a rule's operator needs of a value made only of token bytes (letters,
@@ -241,6 +244,7 @@ impl RulePlan {
             },
             sources,
             too_short: TooShort::of(rule),
+            repeated_chain: false,
             targets: rule
                 .variables
                 .iter()

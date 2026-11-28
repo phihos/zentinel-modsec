@@ -26,6 +26,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
+mod multiphase;
+pub(super) use multiphase::split_target;
+use multiphase::SourceOrder;
+
 /// A parsed SecRule ready for execution.
 #[derive(Clone)]
 pub struct CompiledRule {
@@ -63,7 +67,9 @@ pub struct CompiledRule {
     /// Where a match of this rule resumes when its last flow action is
     /// `skipAfter`: the marker's position in the rule's phase, or `None` for a
     /// marker that does not exist. Resolved once every marker is known, so a
-    /// jump does not look the name up.
+    /// jump does not look the name up. In a multiphase ruleset it is the
+    /// next marker of that name after the rule, and `None` when the phase
+    /// has none.
     pub skip_after_index: Option<usize>,
     /// What a match does: `actions` as `execute_actions_without_metadata`
     /// reads them. Worked out at load time, as the actions are fixed by then,
@@ -106,8 +112,17 @@ pub struct Rules {
     /// Markers for skipAfter, as the index the marker occupies in *each*
     /// phase's rule list. A marker separates rules in every phase, not only in
     /// the phase of the rules written around it, so a phase-2 `skipAfter` must
-    /// be able to resume at the phase-2 position of the same marker.
-    markers: HashMap<String, HashMap<Phase, usize>>,
+    /// be able to resume at the phase-2 position of the same marker. A name
+    /// holds its declarations in the order they were written.
+    markers: HashMap<String, Vec<MarkerPositions>>,
+}
+
+/// The index a marker occupies in each phase's rule list, by phase number.
+type MarkerPositions = [usize; Phase::ALL.len()];
+
+/// Where `phase` stands in a [`MarkerPositions`].
+fn phase_slot(phase: Phase) -> usize {
+    usize::from(phase.number()) - 1
 }
 
 impl Rules {
@@ -120,13 +135,22 @@ impl Rules {
     }
 
     /// Add a rule to a specific phase.
-    pub fn add(&mut self, phase: Phase, rule: CompiledRule) {
-        self.by_phase.entry(phase).or_default().push(rule);
+    ///
+    /// Returns its position in the phase.
+    pub fn add(&mut self, phase: Phase, rule: CompiledRule) -> usize {
+        let rules = self.by_phase.entry(phase).or_default();
+        rules.push(rule);
+        rules.len() - 1
     }
 
     /// Add a rule that continues the chain `pending`, if there is one, and
-    /// may start or extend a chain itself.
-    fn add_link(&mut self, phase: Phase, rule: CompiledRule, pending: &mut Option<(Phase, usize)>) {
+    /// may start or extend a chain itself. Returns its position in the phase.
+    fn add_link(
+        &mut self,
+        phase: Phase,
+        rule: CompiledRule,
+        pending: &mut Option<(Phase, usize)>,
+    ) -> usize {
         let is_chain = rule.is_chain;
         let rules = self.by_phase.entry(phase).or_default();
         let idx = rules.len();
@@ -141,15 +165,13 @@ impl Rules {
         if is_chain {
             *pending = Some((phase, idx));
         }
+        idx
     }
 
     /// Record a marker at the current end of every phase's rule list.
     pub fn add_marker(&mut self, name: String) {
-        let positions = Phase::ALL
-            .iter()
-            .map(|&phase| (phase, self.by_phase.get(&phase).map_or(0, |v| v.len())))
-            .collect();
-        self.markers.insert(name, positions);
+        let positions = Phase::ALL.map(|phase| self.by_phase.get(&phase).map_or(0, |v| v.len()));
+        self.markers.entry(name).or_default().push(positions);
     }
 
     /// Get rules for a phase.
@@ -160,9 +182,17 @@ impl Rules {
             .unwrap_or(&[])
     }
 
-    /// Get a marker's position within one phase.
+    /// Get a marker's position within one phase. A name declared more than
+    /// once answers for its last declaration.
     pub fn marker(&self, name: &str, phase: Phase) -> Option<usize> {
-        self.markers.get(name).and_then(|p| p.get(&phase)).copied()
+        let positions = self.markers.get(name)?.last()?;
+        Some(positions[phase_slot(phase)])
+    }
+
+    /// The position within one phase of the first marker declared as `name`.
+    fn first_marker(&self, name: &str, phase: Phase) -> Option<usize> {
+        let positions = self.markers.get(name)?.first()?;
+        Some(positions[phase_slot(phase)])
     }
 
     /// Get total rule count.
@@ -176,14 +206,25 @@ impl Rules {
     /// Called once the whole ruleset is compiled: a marker is declared after
     /// the rules that jump to it, and a name declared twice resolves to its
     /// last declaration, as [`marker`](Self::marker) answers at request time.
-    fn resolve_skip_targets(&mut self) {
+    ///
+    /// With `forward_only`, as Coraza resolves a jump, a rule resumes at the
+    /// next marker of that name declared after it.
+    fn resolve_skip_targets(&mut self, forward_only: bool) {
         let Self { by_phase, markers } = self;
         for (phase, rules) in by_phase {
-            for rule in rules {
-                rule.skip_after_index = skip_after_marker(&rule.actions)
-                    .and_then(|name| markers.get(name))
-                    .and_then(|positions| positions.get(phase))
-                    .copied();
+            let slot = phase_slot(*phase);
+            for (index, rule) in rules.iter_mut().enumerate() {
+                let declared = skip_after_marker(&rule.actions).and_then(|name| markers.get(name));
+                rule.skip_after_index = declared.and_then(|declared| {
+                    if forward_only {
+                        // A marker declared before the rule sits at its
+                        // position or before it.
+                        let mut positions = declared.iter().map(|positions| positions[slot]);
+                        positions.find(|position| *position > index)
+                    } else {
+                        declared.last().map(|positions| positions[slot])
+                    }
+                });
             }
         }
     }
@@ -199,6 +240,9 @@ impl Default for Rules {
 pub struct CompiledRuleset {
     /// Compiled rules.
     rules: Rules,
+    /// How many rules were declared. A multiphase ruleset holds a rule once
+    /// for every phase it is evaluated in.
+    rule_count: usize,
     /// Rule engine mode.
     engine_mode: RuleEngineMode,
     /// What the leading rules of phase 1 leave behind in every transaction,
@@ -332,6 +376,7 @@ impl CompiledRuleset {
     pub fn new() -> Self {
         Self {
             rules: Rules::new(),
+            rule_count: 0,
             engine_mode: RuleEngineMode::default(),
             initial_state: None,
             plans: HashMap::new(),
@@ -393,6 +438,7 @@ impl CompiledRuleset {
             apply_rule_edits(&mut directives)?;
         }
         let mut pending_chain: Option<(Phase, usize)> = None;
+        let mut order = options.multiphase.then(SourceOrder::default);
 
         // Report ctl: directives this engine cannot honour, once, at load time.
         //
@@ -516,7 +562,10 @@ impl CompiledRuleset {
                         chain_next: None,
                     };
 
-                    ruleset.rules.add_link(phase, compiled, &mut pending_chain);
+                    let index = ruleset.rules.add_link(phase, compiled, &mut pending_chain);
+                    if let Some(order) = &mut order {
+                        order.rule(phase, index, &ruleset.rules.for_phase(phase)[index]);
+                    }
                 }
                 Directive::SecAction(sec_action) => {
                     // SecAction is like a rule that always matches. Coraza
@@ -557,10 +606,13 @@ impl CompiledRuleset {
                         chain_next: None,
                     };
 
-                    if links {
-                        ruleset.rules.add_link(phase, compiled, &mut pending_chain);
+                    let index = if links {
+                        ruleset.rules.add_link(phase, compiled, &mut pending_chain)
                     } else {
-                        ruleset.rules.add(phase, compiled);
+                        ruleset.rules.add(phase, compiled)
+                    };
+                    if let Some(order) = &mut order {
+                        order.rule(phase, index, &ruleset.rules.for_phase(phase)[index]);
                     }
                 }
                 Directive::SecRuleUpdateTargetById(update) => {
@@ -588,6 +640,13 @@ impl CompiledRuleset {
                     }
                 }
                 Directive::SecMarker(marker) => {
+                    if let Some(order) = &mut order {
+                        // Coraza appends SecMarker as a rule of its own. A
+                        // later SecRule can no longer attach to the chain
+                        // before it.
+                        pending_chain = None;
+                        order.marker(marker.name.clone());
+                    }
                     ruleset.rules.add_marker(marker.name);
                 }
                 Directive::SecRequestBodyAccess(value) => {
@@ -648,7 +707,9 @@ impl CompiledRuleset {
             ruleset.body_config.response_limit_action = BodyLimitAction::ProcessPartial;
         }
         apply_target_updates(&mut ruleset, &target_updates, options)?;
-        ruleset.rules.resolve_skip_targets();
+        ruleset.rule_count = ruleset.rules.count();
+        let repeated_chains = order.map(|order| order.build(&mut ruleset.rules));
+        ruleset.rules.resolve_skip_targets(options.multiphase);
         report_unresolvable_operands(&unresolvable_operands);
 
         // The rules are final now. An engine that is off runs none of them.
@@ -662,10 +723,15 @@ impl CompiledRuleset {
             .by_phase
             .iter()
             .map(|(phase, rules)| {
-                let plans = rules
+                let mut plans: Vec<RulePlan> = rules
                     .iter()
                     .map(|rule| RulePlan::prepare(rule, shared_tx))
                     .collect();
+                if let Some(repeated) = &repeated_chains {
+                    for (plan, repeated) in plans.iter_mut().zip(&repeated[phase_slot(*phase)]) {
+                        plan.repeated_chain = *repeated;
+                    }
+                }
                 (*phase, plans)
             })
             .collect();
@@ -693,7 +759,7 @@ impl CompiledRuleset {
 
     /// Get total rule count.
     pub fn rule_count(&self) -> usize {
-        self.rules.count()
+        self.rule_count
     }
 
     /// Get engine mode.
@@ -704,6 +770,12 @@ impl CompiledRuleset {
     /// Get a marker's position within one phase.
     pub fn marker(&self, name: &str, phase: Phase) -> Option<usize> {
         self.rules.marker(name, phase)
+    }
+
+    /// Where a phase resumes for a `skipAfter` an earlier phase could not
+    /// complete: the position of the first marker declared as `name`.
+    pub(super) fn first_marker(&self, name: &str, phase: Phase) -> Option<usize> {
+        self.rules.first_marker(name, phase)
     }
 
     /// The state a transaction that starts with nothing takes over in place

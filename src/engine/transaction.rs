@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 mod body;
 mod initial;
+mod multiphase;
 mod record;
 mod report;
 
@@ -106,6 +107,11 @@ pub struct Transaction {
     response_body_state: BodyState,
     /// What the embedding application asked to have recorded.
     reporting: Reporting,
+    /// The marker a `skipAfter` of a multiphase ruleset did not find ahead
+    /// in its phase. The next phase resumes there.
+    pending_marker: Option<Box<str>>,
+    /// What the chains a multiphase ruleset repeats have matched on.
+    chain_history: Option<Box<multiphase::ChainHistory>>,
 }
 
 /// The variable a rule matched on.
@@ -212,11 +218,14 @@ impl Transaction {
         let mut request = RequestData::new();
         request.unique_id = generate_unique_id();
         request.coraza_body_variables = ruleset.options().coraza_body_variables;
-        let controls = if ruleset.options().coraza_target_exclusions {
+        let mut controls = if ruleset.options().coraza_target_exclusions {
             TransactionControls::with_regex_targets()
         } else {
             TransactionControls::default()
         };
+        if ruleset.options().multiphase {
+            controls.split_argument_targets();
+        }
         let mut tx = Self {
             ruleset,
             request,
@@ -241,6 +250,8 @@ impl Transaction {
             request_spool: None,
             response_body_state: BodyState::default(),
             reporting: Reporting::default(),
+            pending_marker: None,
+            chain_history: None,
         };
         // Coraza shows a body only once its phase selected it.
         tx.request.body_withheld = tx.ruleset.options().coraza_body_policy;
@@ -677,7 +688,16 @@ impl Transaction {
             {
                 initial.restore(self, open_record)
             }
-            _ => 0,
+            _ => match self.pending_marker.take() {
+                Some(marker) => match ruleset.first_marker(&marker, phase) {
+                    Some(position) => position,
+                    None => {
+                        self.pending_marker = Some(marker);
+                        return Ok(());
+                    }
+                },
+                None => 0,
+            },
         };
         self.run_rules_from(rules, plans, start, phase, open_record)
     }
@@ -797,6 +817,10 @@ impl Transaction {
                     _ => rule,
                 };
                 self.evaluate_rule(rule, removals, plan, &mut matches)?;
+                if plan.is_some_and(|plan| plan.repeated_chain) {
+                    let starter = chain_state.chain_start.unwrap_or(idx);
+                    self.drop_repeated_matches(&rules[starter], idx - starter, rule, &mut matches);
+                }
             }
             let prepared = comparison.and_then(|comparison| comparison.record.as_ref());
             let matched = prepared.is_some() || !matches.is_empty();
@@ -937,7 +961,15 @@ impl Transaction {
                     if *open_record == Some(OpenRecord::Held) {
                         *open_record = Some(OpenRecord::Recorded);
                     }
-                    pending_chain_actions.take().unwrap_or((idx, Vec::new()))
+                    let held = pending_chain_actions.take().unwrap_or((idx, Vec::new()));
+                    if plans.get(held.0).is_some_and(|plan| plan.repeated_chain) {
+                        if let (Some(history), Some(id)) =
+                            (&mut self.chain_history, &rules[held.0].id)
+                        {
+                            history.complete(id);
+                        }
+                    }
+                    held
                 } else {
                     (idx, Vec::new())
                 };
@@ -1028,10 +1060,17 @@ impl Transaction {
                     FlowOutcome::Skip(n) => {
                         skip_count = *n;
                     }
-                    FlowOutcome::SkipAfter(_) => {
+                    FlowOutcome::SkipAfter(marker) => {
                         // The flow outcome is the last flow action of the
                         // rule it came from, which is the one resolved.
                         skip_after = Some(acting_rule.skip_after_index);
+                        // A multiphase ruleset goes on at a marker this
+                        // phase does not have ahead in the next phase.
+                        if acting_rule.skip_after_index.is_none()
+                            && self.ruleset.options().multiphase
+                        {
+                            self.pending_marker = Some(marker.as_str().into());
+                        }
                     }
                     FlowOutcome::Continue => {}
                 }
@@ -1122,6 +1161,33 @@ impl Transaction {
         }
 
         Ok(())
+    }
+
+    /// Take out of `matches`, the matches of the link at `depth` of a chain
+    /// evaluated in more than one phase, those that would complete the chain
+    /// on values it has completed with before.
+    #[cold]
+    fn drop_repeated_matches(
+        &mut self,
+        starter: &CompiledRule,
+        depth: usize,
+        link: &CompiledRule,
+        matches: &mut Vec<RuleMatch>,
+    ) {
+        let Some(id) = starter.id.as_deref() else {
+            return;
+        };
+        let history = self.chain_history.get_or_insert_with(Default::default);
+        let mut first = true;
+        matches.retain(|found| {
+            let field = found.matched_variable.as_ref().map(|variable| {
+                let collection = variable.name.split(':').next().unwrap_or_default();
+                (collection.into(), variable.value.clone())
+            });
+            let accepted = history.accept(id, depth, first, !link.is_chain, field);
+            first &= !accepted;
+            accepted
+        });
     }
 
     /// Evaluate a single rule.
