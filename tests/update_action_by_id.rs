@@ -1,7 +1,8 @@
 //! Load-order and disruption policy for SecRuleUpdateActionById with Coraza
 //! rule semantics.
 use zentinel_modsec::{
-    parser::Parser, variables::Collection,
+    parser::{Action, Directive, DisruptiveAction, MetadataAction, Parser},
+    variables::Collection,
     CompileOptions, CompiledRuleset, ModSecurity, Result,
 };
 
@@ -212,4 +213,28 @@ fn the_default_semantics_leave_the_directive_unapplied() {
     tx.process_request_headers().unwrap();
     assert!(tx.intervention().is_none());
     assert_eq!(tx.matched_rules(), ["11"]);
+}
+
+#[test]
+fn a_directive_gives_its_actions_without_being_compiled() {
+    let mut parser = Parser::new();
+    parser
+        .parse("SecRuleUpdateActionById 11 \"deny,status:403\"\nSecRuleUpdateActionById 11")
+        .unwrap();
+    let actions: Vec<_> = parser
+        .into_directives()
+        .into_iter()
+        .map(|directive| match directive {
+            Directive::SecRuleUpdateActionById(update) => update.actions(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert!(matches!(
+        actions[0].as_deref(),
+        Ok([
+            Action::Disruptive(DisruptiveAction::Deny),
+            Action::Metadata(MetadataAction::Status(403))
+        ])
+    ));
+    assert!(actions[1].is_err());
 }

@@ -162,6 +162,7 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   the default. An operand that holds a macro is compiled per evaluation,
   without the flag.
 - `SecRule::explicit_actions` holds the actions a rule declares itself, beside the list merged with `SecDefaultAction`. With `CompileOptions::coraza_rule_semantics`, a link of a chain that a `SecRuleUpdateActionById` created may inherit a disruptive action but not declare one, as in Coraza.
+- `UpdateActionById::actions` parses the action list of a `SecRuleUpdateActionById` directive, as the compiler reads it with Coraza rule semantics.
 
 ### Performance
 

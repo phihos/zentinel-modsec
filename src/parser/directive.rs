@@ -110,6 +110,14 @@ pub struct UpdateActionById {
     pub location: SourceLocation,
 }
 
+impl UpdateActionById {
+    /// The actions the directive gives the rules it selects, read as Coraza
+    /// reads them, or why its arguments cannot be read that way.
+    pub fn actions(&self) -> crate::Result<Vec<Action>> {
+        super::parse_action_update(self).map(|(_, actions)| actions)
+    }
+}
+
 /// A parsed `SecRuleUpdateTargetById` directive.
 ///
 /// Per ModSecurity semantics:
