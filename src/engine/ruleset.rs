@@ -245,6 +245,12 @@ pub struct CompileOptions {
     /// `SecRuleUpdateTargetByTag` whose regular expression does not compile
     /// fails the load.
     pub coraza_target_exclusions: bool,
+    /// Expose a parsed request body as Coraza does: the text and attributes
+    /// of an XML body, namespace declarations included, through `XML:` only
+    /// and not as arguments, and `REQUEST_BODY` empty with
+    /// `REQUEST_BODY_LENGTH` 0 once the XML, JSON or multipart processor has
+    /// read the body.
+    pub coraza_body_variables: bool,
 }
 
 impl CompileOptions {
@@ -258,6 +264,7 @@ impl CompileOptions {
         case_sensitive_key_regex: true,
         whole_xss_namespace_names: true,
         coraza_target_exclusions: true,
+        coraza_body_variables: true,
     };
 }
 

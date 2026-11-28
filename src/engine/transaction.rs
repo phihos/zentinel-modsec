@@ -196,6 +196,7 @@ impl Transaction {
     pub fn new(ruleset: Arc<CompiledRuleset>, default_status: u16) -> Self {
         let mut request = RequestData::new();
         request.unique_id = generate_unique_id();
+        request.coraza_body_variables = ruleset.options().coraza_body_variables;
         let controls = if ruleset.options().coraza_target_exclusions {
             TransactionControls::with_regex_targets()
         } else {

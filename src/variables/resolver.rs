@@ -275,11 +275,16 @@ impl<'a> VariableResolver<'a> {
             }
             // The raw body, always, whichever body processor ran or none.
             // This is why ctl:forceRequestBodyVariable is accepted as a no-op.
-            VariableName::RequestBody => scalar(visit, "REQUEST_BODY", request.body_str()),
+            // Only a ruleset that selected Coraza's body variables hides it.
+            VariableName::RequestBody => scalar(
+                visit,
+                "REQUEST_BODY",
+                crate::bytes::text(request.inspected_body()),
+            ),
             VariableName::RequestBodyLength => scalar(
                 visit,
                 "REQUEST_BODY_LENGTH",
-                request.body_length().to_string(),
+                request.inspected_body().len().to_string(),
             ),
 
             // Collections
@@ -548,7 +553,10 @@ impl<'a> VariableResolver<'a> {
         };
 
         let request: &'a RequestData = self.request;
-        for (name, value) in request.args_post.iter() {
+        let Some(values) = request.xml_values() else {
+            return;
+        };
+        for (name, value) in values.iter() {
             let Some(path) = name.strip_prefix("xml.") else {
                 continue;
             };

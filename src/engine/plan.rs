@@ -483,6 +483,7 @@ impl Widths {
         for (collection, bit) in [
             (&request.args_get, QUERY),
             (&request.args_post, BODY),
+            (&request.xml, BODY),
             (&request.cookies, COOKIE),
             (&request.files, FILE),
             (&request.multipart_part_headers, PART_HEADER),
@@ -496,7 +497,14 @@ impl Widths {
             collections: [
                 values(&request.args_get),
                 names(&request.args_get),
-                values(&request.args_post),
+                // `XML:` reads its values from either collection.
+                Width::of(
+                    request
+                        .args_post
+                        .iter()
+                        .chain(request.xml.iter())
+                        .map(|(_, value)| value),
+                ),
                 names(&request.args_post),
                 values(&request.cookies),
                 names(&request.cookies),

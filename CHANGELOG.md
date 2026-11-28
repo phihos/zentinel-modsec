@@ -68,6 +68,7 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 - `t:urlDecodeUni` copies only the `%u` of an invalid or truncated `%uXXXX` escape and goes on decoding at the character after it, as v3 does. It copied up to four characters after the `%u` as they were, so a `+` or a valid escape among them stayed encoded.
 - `SecRuleUpdateTargetByTag` is implemented: it appends, excludes or replaces targets of every rule carrying the tag, compared exactly, and is applied in directive order with `SecRuleUpdateTargetById`. It was skipped as an unknown directive.
 - A `ctl:ruleRemoveTargetById` or `ctl:ruleRemoveTargetByTag` whose target is no known variable, a count (`&ARGS`) or a list (`ARGS:a|ARGS:b`) is reported when the rules load, as a `ctl:` that has no effect.
+- `XML:/*` and `XML://@*` read only a body the XML processor parsed. Arguments of a form body named like flattened XML (`xml.a`, `xml.a.@id`) were visible through them.
 
 ## [0.14.0] - 2026-11-28
 

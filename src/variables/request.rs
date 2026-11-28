@@ -58,6 +58,14 @@ pub struct RequestData {
     pub body_error: Option<String>,
     /// Request body.
     pub body: Vec<u8>,
+    /// Whether a parsed body is exposed as Coraza exposes it
+    /// (`CompileOptions::coraza_body_variables`): an XML body is flattened
+    /// into [`Self::xml`] and not into `args_post`, and `REQUEST_BODY` is
+    /// empty once the XML, JSON or multipart processor has read the body.
+    pub coraza_body_variables: bool,
+    /// The text and attributes of an XML body, named as the XML processor
+    /// names them in `args_post`, when they are kept out of the arguments.
+    pub xml: HashMapCollection,
     /// Client IP address.
     pub client_ip: String,
     /// Client port.
@@ -147,6 +155,29 @@ impl RequestData {
     /// Get body length.
     pub fn body_length(&self) -> usize {
         self.body.len()
+    }
+
+    /// The body `REQUEST_BODY` and `REQUEST_BODY_LENGTH` describe: the body
+    /// as received, or none where Coraza's body variables are selected and a
+    /// processor exposed the body through variables of its own.
+    pub fn inspected_body(&self) -> &[u8] {
+        let parsed = matches!(self.body_processor.as_str(), "XML" | "JSON" | "MULTIPART");
+        if self.coraza_body_variables && parsed {
+            &[]
+        } else {
+            &self.body
+        }
+    }
+
+    /// The flattened XML body: the collection the XML processor filled, and
+    /// nothing when another processor read the body, whose arguments may
+    /// carry the same names.
+    pub fn xml_values(&self) -> Option<&HashMapCollection> {
+        if self.coraza_body_variables {
+            Some(&self.xml)
+        } else {
+            (self.body_processor == "XML").then_some(&self.args_post)
+        }
     }
 
     /// Parse query string into args_get.
@@ -316,10 +347,16 @@ impl RequestData {
     /// form and JSON ones, which is what the common rulesets actually do.
     ///
     /// The whole document's text is also available as `REQUEST_BODY`.
+    ///
+    /// With [`Self::coraza_body_variables`] the values go to [`Self::xml`]
+    /// under the same names, for `XML:` alone to read, and a namespace
+    /// declaration is kept as an attribute: it cannot reach `ARGS_NAMES`
+    /// from there, and `REQUEST_BODY` no longer shows it.
     pub fn parse_xml_body(&mut self) -> Result<(), String> {
         use quick_xml::events::Event;
 
         self.body_processor = "XML".to_string();
+        let apart = self.coraza_body_variables;
 
         if self.body.iter().all(|b| b.is_ascii_whitespace()) {
             return Ok(());
@@ -340,7 +377,12 @@ impl RequestData {
 
         macro_rules! cap {
             ($name:expr, $value:expr) => {
-                if push_xml_arg(&$name, $value, &mut self.args_post, &mut count) {
+                let values = if apart {
+                    &mut self.xml
+                } else {
+                    &mut self.args_post
+                };
+                if push_xml_arg(&$name, $value, values, &mut count) {
                     let msg = xml_limit_message();
                     self.body_error = Some(msg.clone());
                     return Err(msg);
@@ -370,7 +412,7 @@ impl RequestData {
                         // ARGS_NAMES, which CRS 941130 reads as an XSS
                         // attribute vector, blocking any namespaced document.
                         // The declaration stays visible in REQUEST_BODY.
-                        if is_namespace_declaration(&attr_name) {
+                        if !apart && is_namespace_declaration(&attr_name) {
                             continue;
                         }
                         let value = attr
