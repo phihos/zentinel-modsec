@@ -170,6 +170,7 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   access to it is off, whether by the directive or by
   `ctl:requestBodyAccess=Off`, so `REQUEST_BODY` and `RESPONSE_BODY` are
   empty for it.
+- `zentinel-modsec test` runs phase 2 for a request without `--body` too.
 
 ## [0.14.0] - 2026-11-28
 
