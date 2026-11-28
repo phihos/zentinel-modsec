@@ -17,7 +17,10 @@ pub use comparison::{BeginsWithOperator, ContainsOperator, EndsWithOperator, Str
 pub use comparison::{
     EqOperator, GeOperator, GtOperator, LeOperator, LtOperator, WholeIntegerOperator,
 };
-pub use detection::{DetectSqliOperator, DetectXssOperator, DetectXssWholeNamespaceNamesOperator};
+pub use detection::{
+    DetectSqliOperator, DetectXssOperator, DetectXssUnreportedOperator,
+    DetectXssWholeNamespaceNamesOperator,
+};
 pub use national_id::ValidateNidOperator;
 pub use network::IpMatchOperator;
 pub(crate) use pattern::literal_braces;

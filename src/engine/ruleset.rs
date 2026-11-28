@@ -6,9 +6,9 @@ use crate::actions::{
 use crate::error::{Error, Result};
 use crate::operators::schema::SchemaOperator;
 use crate::operators::{
-    compile_operator, compile_with_dataset, literal_braces, DetectXssWholeNamespaceNamesOperator,
-    NoMatchOperator, Operator, PmOperator, ValidateByteRangeValueOperator, WholeIntegerOperator,
-    WithinSubstringOperator,
+    compile_operator, compile_with_dataset, literal_braces, DetectXssUnreportedOperator,
+    DetectXssWholeNamespaceNamesOperator, NoMatchOperator, Operator, PmOperator,
+    ValidateByteRangeValueOperator, WholeIntegerOperator, WithinSubstringOperator,
 };
 use crate::parser::{
     Action, DataAction, Directive, FlowAction, MetadataAction, OperatorName, OperatorSpec, Parser,
@@ -375,6 +375,10 @@ pub struct CompileOptions {
     /// every value, the empty one included, where it otherwise matches
     /// every value but the empty one.
     pub coraza_validation_operators: bool,
+    /// Have `@detectXSS` report no text for a match (an empty `TX:0` and
+    /// matched portion), as Coraza does, where it otherwise reports the
+    /// value, as ModSecurity does.
+    pub xss_match_reports_nothing: bool,
 }
 
 impl CompileOptions {
@@ -399,6 +403,7 @@ impl CompileOptions {
         wrapping_setvar: true,
         phrase_match_reports_input: true,
         coraza_validation_operators: true,
+        xss_match_reports_nothing: true,
     };
 
     /// The operator these options have in place of the one `name` and
@@ -422,6 +427,17 @@ impl CompileOptions {
             OperatorName::ValidateByteRange if self.coraza_validation_operators => {
                 let operator = ValidateByteRangeValueOperator::try_new(argument).ok()?;
                 Some(Arc::new(operator))
+            }
+            OperatorName::DetectXss => {
+                match (
+                    self.xss_match_reports_nothing,
+                    self.whole_xss_namespace_names,
+                ) {
+                    (true, true) => Some(Arc::new(DetectXssUnreportedOperator::<true>)),
+                    (true, false) => Some(Arc::new(DetectXssUnreportedOperator::<false>)),
+                    (false, true) => Some(Arc::new(DetectXssWholeNamespaceNamesOperator)),
+                    (false, false) => None,
+                }
             }
             _ if self.whole_integer_operands => {
                 let operator = WholeIntegerOperator::new(name, argument.as_bytes())?;
@@ -625,12 +641,6 @@ impl CompiledRuleset {
                             })
                         })?;
                         (placeholder, rule.operator.negated)
-                    } else if options.whole_xss_namespace_names
-                        && rule.operator.name == OperatorName::DetectXss
-                    {
-                        let operator: Arc<dyn Operator> =
-                            Arc::new(DetectXssWholeNamespaceNamesOperator);
-                        (operator, rule.operator.negated)
                     } else if let Some(operator) =
                         options.operator(rule.operator.name, &rule.operator.argument)
                     {

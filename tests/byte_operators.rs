@@ -172,6 +172,16 @@ fn custom_text_only_operators_inspect_binary_input_unchanged() {
 }
 
 #[test]
+fn detection_operators_inspect_binary_values() {
+    let op = create_operator(OperatorName::DetectXss, "").unwrap();
+    assert!(
+        op.execute_bytes(b"\xff\0<script>alert(1)</script>")
+            .unwrap()
+            .matched
+    );
+}
+
+#[test]
 fn static_regex_keeps_match_evidence_across_negation_and_changed_stages() {
     use zentinel_modsec::{variables::ByteCollection, ModSecurity};
 
