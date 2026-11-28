@@ -270,6 +270,35 @@ impl Operator for WithinOperator {
     }
 }
 
+/// `@within` as Coraza reads it: the value matches when the argument, taken
+/// as one string, contains it. An empty value is within any argument.
+pub struct WithinSubstringOperator {
+    haystack: String,
+}
+
+impl WithinSubstringOperator {
+    /// Create the operator for an argument.
+    pub fn new(argument: &str) -> Self {
+        Self {
+            haystack: argument.to_owned(),
+        }
+    }
+}
+
+impl Operator for WithinSubstringOperator {
+    fn execute(&self, value: &str) -> OperatorResult {
+        if self.haystack.contains(value) {
+            OperatorResult::matched(value.to_owned())
+        } else {
+            OperatorResult::no_match()
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        "within"
+    }
+}
+
 /// Not equal operator.
 pub struct NeOperator {
     expected: String,

@@ -25,7 +25,7 @@ use super::ruleset::{CompiledRule, CompiledRuleset, RuleEngineMode};
 use super::scoring::ANOMALY_SCORE;
 use crate::actions::{DisruptiveOutcome, FlowOutcome, SetVarOp as RuleSetVar, SetVarOperation};
 use crate::error::Result;
-use crate::operators::{compile_operator, Operator};
+use crate::operators::{compile_operator, Operator, WithinSubstringOperator};
 use crate::parser::{Action, ControlAction, DataAction, OperatorName, OperatorSpec, VariableName};
 use crate::variables::{
     Collection, MutableCollection, RequestData, ResolvedName, ResponseData, TxCollection,
@@ -1303,11 +1303,19 @@ impl Transaction {
             } else {
                 let compiled = dynamic_operator.get_or_insert_with(|| {
                     let expanded = self.expand_operator_macros(&rule.operator_spec.argument);
-                    compile_operator(&OperatorSpec {
-                        negated: rule.operator_spec.negated,
-                        name: rule.operator_spec.name,
-                        argument: expanded.into_owned(),
-                    })
+                    if rule.operator_spec.name == OperatorName::Within
+                        && self.ruleset.options().substring_within
+                    {
+                        let within: Arc<dyn Operator> =
+                            Arc::new(WithinSubstringOperator::new(&expanded));
+                        Ok(within)
+                    } else {
+                        compile_operator(&OperatorSpec {
+                            negated: rule.operator_spec.negated,
+                            name: rule.operator_spec.name,
+                            argument: expanded.into_owned(),
+                        })
+                    }
                     // An expanded argument can come from the request
                     // (`@rx %{request_headers.x}`), so it may not compile.
                     // ModSecurity v3 treats that as neither a match nor a

@@ -7,7 +7,7 @@ use crate::error::{Error, Result};
 use crate::operators::schema::SchemaOperator;
 use crate::operators::{
     compile_operator, compile_with_dataset, literal_braces, DetectXssWholeNamespaceNamesOperator,
-    NoMatchOperator, Operator,
+    NoMatchOperator, Operator, WithinSubstringOperator,
 };
 use crate::parser::{
     Action, DataAction, Directive, FlowAction, MetadataAction, OperatorName, OperatorSpec, Parser,
@@ -338,6 +338,10 @@ pub struct CompileOptions {
     /// [`Transaction::audit_engine_override`]: super::Transaction::audit_engine_override
     /// [`Transaction::audit_log_parts`]: super::Transaction::audit_log_parts
     pub audit_controls: bool,
+    /// Have `@within` match a value the argument contains anywhere, as one
+    /// string (`en,bl` within `green,blue`), not only a value that is one
+    /// of its whitespace-separated words.
+    pub substring_within: bool,
 }
 
 impl CompileOptions {
@@ -357,6 +361,7 @@ impl CompileOptions {
         coraza_multipart: true,
         coraza_body_policy: true,
         audit_controls: true,
+        substring_within: true,
     };
 }
 
@@ -532,6 +537,11 @@ impl CompiledRuleset {
                     {
                         let operator: Arc<dyn Operator> =
                             Arc::new(DetectXssWholeNamespaceNamesOperator);
+                        (operator, rule.operator.negated)
+                    } else if options.substring_within && rule.operator.name == OperatorName::Within
+                    {
+                        let operator: Arc<dyn Operator> =
+                            Arc::new(WithinSubstringOperator::new(&rule.operator.argument));
                         (operator, rule.operator.negated)
                     } else {
                         compile_operator_reporting(
@@ -732,6 +742,10 @@ impl CompiledRuleset {
                     for (plan, repeated) in plans.iter_mut().zip(&repeated[phase_slot(*phase)]) {
                         plan.repeated_chain = *repeated;
                     }
+                }
+                if options.substring_within {
+                    // The list is one string, not the words it is read as.
+                    plans.iter_mut().for_each(|plan| plan.within_tx_key = None);
                 }
                 (*phase, plans)
             })
