@@ -178,6 +178,36 @@ pub struct CompiledRuleset {
     initial_state: Option<InitialState>,
     /// A plan for every rule, by phase and position.
     plans: HashMap<Phase, Vec<RulePlan>>,
+    /// The behaviors the caller selected when compiling.
+    options: CompileOptions,
+}
+
+/// Behaviors a connector can select when it compiles a ruleset.
+///
+/// The default follows ModSecurity v3. Each flag switches one group of rules
+/// to what Coraza does where the two engines differ, for a connector that
+/// has to answer as a Coraza deployment would.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CompileOptions {
+    /// Evaluate a rule's targets in the first phase their source is available.
+    pub multiphase: bool,
+    /// Anchor `^` and `$` in text regexes to the whole value unless the
+    /// pattern enables `m`.
+    pub no_regex_multiline: bool,
+    /// Treat macro-like text in a regex operand as part of the regex.
+    pub literal_regex_arguments: bool,
+    /// Validate rule defaults and expose normalized request URIs as Coraza does.
+    pub coraza_rule_semantics: bool,
+}
+
+impl CompileOptions {
+    /// Every Coraza behavior this engine can select.
+    pub const CORAZA: Self = Self {
+        multiphase: true,
+        no_regex_multiline: true,
+        literal_regex_arguments: true,
+        coraza_rule_semantics: true,
+    };
 }
 
 /// Rule engine operating mode.
@@ -200,7 +230,13 @@ impl CompiledRuleset {
             engine_mode: RuleEngineMode::default(),
             initial_state: None,
             plans: HashMap::new(),
+            options: CompileOptions::default(),
         }
+    }
+
+    /// The behaviors this ruleset was compiled with.
+    pub fn options(&self) -> CompileOptions {
+        self.options
     }
 
     /// Load and compile rules from a file.
@@ -218,8 +254,17 @@ impl CompiledRuleset {
     }
 
     /// Compile parsed directives into a ruleset.
-    pub fn compile(mut directives: Vec<Directive>) -> Result<Self> {
+    pub fn compile(directives: Vec<Directive>) -> Result<Self> {
+        Self::compile_with_options(directives, CompileOptions::default())
+    }
+
+    /// Compile parsed directives with the behaviors `options` selects.
+    pub fn compile_with_options(
+        mut directives: Vec<Directive>,
+        options: CompileOptions,
+    ) -> Result<Self> {
         let mut ruleset = Self::new();
+        ruleset.options = options;
         let mut pending_chain: Option<(Phase, usize)> = None;
 
         // Report ctl: directives this engine cannot honour, once, at load time.

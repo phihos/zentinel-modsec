@@ -209,3 +209,21 @@ fn failed_glob_append_restores_prior_rules_and_defaults() {
     assert_eq!(tx.matched_rules(), ["801", "803"]);
     assert!(tx.intervention().is_none());
 }
+
+#[test]
+fn a_ruleset_reports_the_options_it_was_compiled_with() {
+    use zentinel_modsec::{parser::Parser, CompileOptions, CompiledRuleset};
+    let directives = || {
+        let mut parser = Parser::new();
+        parser
+            .parse("SecRule ARGS \"@rx a\" \"id:1,phase:2,pass\"")
+            .unwrap();
+        parser.into_directives()
+    };
+    let default = CompiledRuleset::compile(directives()).unwrap();
+    assert_eq!(default.options(), CompileOptions::default());
+    let coraza =
+        CompiledRuleset::compile_with_options(directives(), CompileOptions::CORAZA).unwrap();
+    assert_eq!(coraza.options(), CompileOptions::CORAZA);
+    assert!(coraza.options().multiphase);
+}
