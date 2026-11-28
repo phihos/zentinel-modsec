@@ -26,7 +26,10 @@ use super::scoring::ANOMALY_SCORE;
 use crate::actions::{DisruptiveOutcome, FlowOutcome, SetVarOp as RuleSetVar, SetVarOperation};
 use crate::error::Result;
 use crate::operators::{compile_operator, Operator};
-use crate::parser::{Action, ControlAction, DataAction, OperatorName, OperatorSpec, VariableSpec};
+use crate::parser::{
+    Action, ControlAction, DataAction, OperatorName, OperatorSpec, Selection, VariableName,
+    VariableSpec,
+};
 use crate::variables::{
     Collection, HashMapCollection, MutableCollection, RequestData, ResolvedName, ResponseData,
     TxCollection, VariableResolver, CAPTURE_KEYS,
@@ -1606,7 +1609,13 @@ impl Transaction {
             )),
             OperandMacro::Tx(name) => tx(name),
             OperandMacro::Bare(name) => {
-                Some(match self.macro_variable(&name.to_ascii_uppercase()) {
+                let variable = name.to_ascii_uppercase();
+                if self.ruleset.options().coraza_rule_semantics {
+                    if let Some(member) = self.coraza_member_macro(&variable, "") {
+                        return member.map(Cow::Owned);
+                    }
+                }
+                Some(match self.macro_variable(&variable) {
                     Some(value) => Cow::Owned(value.unwrap_or_default()),
                     None => tx(name).unwrap_or_default(),
                 })
@@ -1616,11 +1625,42 @@ impl Transaction {
                 let value = headers.values(&name.to_ascii_lowercase()).first()?;
                 Some(Cow::Borrowed(value.as_str()))
             }
-            OperandMacro::Member(collection, name) => self
-                .macro_variable(&format!("{}:{}", collection.to_ascii_uppercase(), name))
-                .flatten()
-                .map(Cow::Owned),
+            OperandMacro::Member(collection, name) => {
+                let collection = collection.to_ascii_uppercase();
+                if self.ruleset.options().coraza_rule_semantics {
+                    if let Some(member) = self.coraza_member_macro(&collection, name) {
+                        return member.map(Cow::Owned);
+                    }
+                }
+                self.macro_variable(&format!("{collection}:{name}"))
+                    .flatten()
+                    .map(Cow::Owned)
+            }
         })
+    }
+
+    /// What Coraza expands a macro of the collection `variable` to, or
+    /// `None` for a macro it reads as ModSecurity does.
+    ///
+    /// A collection named alone is its member with the empty key
+    /// (`%{ARGS}` for `?=value`), and a member of a collection of names is
+    /// that member of the collection it names: `%{ARGS_NAMES.id}` is the
+    /// value of `id`.
+    #[cold]
+    fn coraza_member_macro(&self, variable: &str, key: &str) -> Option<Option<String>> {
+        let named = variable.strip_suffix("_NAMES");
+        if named.is_none() && !key.is_empty() {
+            return None;
+        }
+        let name = VariableName::from_str(named.unwrap_or(variable))
+            .filter(|name| name.is_collection() && name.is_implemented())?;
+        let spec = VariableSpec {
+            name,
+            selection: Some(Selection::Key(key.to_owned())),
+            count_mode: false,
+            exclusions: Vec::new(),
+        };
+        Some(self.first_value(&spec))
     }
 
     /// The first value of a variable written as a rule target (`ARGS:_method`,
@@ -1631,6 +1671,11 @@ impl Transaction {
         if !spec.name.is_implemented() {
             return None;
         }
+        Some(self.first_value(&spec))
+    }
+
+    /// The first value `spec` resolves to.
+    fn first_value(&self, spec: &VariableSpec) -> Option<String> {
         let resolver = VariableResolver::new(
             &self.request,
             &self.response,
@@ -1639,7 +1684,7 @@ impl Transaction {
             &self.matched_vars,
             &self.captures,
         );
-        Some(resolver.resolve(&spec).into_iter().next().map(|(_, v)| v))
+        resolver.resolve(spec).into_iter().next().map(|(_, v)| v)
     }
 
     /// Publish the captures of a `capture` rule as `TX:0`..`TX:9`.

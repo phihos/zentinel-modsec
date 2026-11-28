@@ -289,7 +289,9 @@ pub struct CompileOptions {
     /// A rule removed for the transaction is not counted by `skip`.
     /// A macro that names a member its collection does not hold
     /// (`%{tx.missing}`, `%{ARGS.absent}`) expands to the text between its
-    /// braces, not to nothing.
+    /// braces, not to nothing. A macro of a collection named alone
+    /// (`%{ARGS}`) is its member with the empty key, and a member of a
+    /// collection of names (`%{ARGS_NAMES.id}`) is the value of that member.
     /// A rule that intervenes in the logging phase replaces the answer of
     /// the transaction and the phase goes on, and an `allow` does nothing
     /// while the engine only detects.
