@@ -573,6 +573,13 @@ impl Transaction {
         self.matched_rules.as_slice(&self.ruleset)
     }
 
+    /// The ids [`matched_rules`](Self::matched_rules) gives, borrowed from
+    /// the ruleset: a caller that only looks each one up, on every request,
+    /// does not have them copied first.
+    pub fn matched_rule_ids(&self) -> impl Iterator<Item = &str> {
+        self.matched_rules.ids(&self.ruleset)
+    }
+
     /// Get the anomaly score: the value of `TX:anomaly_score`, or 0 when no
     /// rule has set it.
     pub fn anomaly_score(&self) -> i32 {

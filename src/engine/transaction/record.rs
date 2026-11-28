@@ -127,6 +127,25 @@ impl<R: Record> Records<R> {
     }
 }
 
+impl Records<RuleAt> {
+    /// The ids of the matched rules, read where they already are: in the
+    /// ruleset until somebody asked for the published copies, there from
+    /// then on.
+    pub(super) fn ids<'a>(&'a self, ruleset: &'a CompiledRuleset) -> impl Iterator<Item = &'a str> {
+        let published = self.published.get();
+        let pending: &[RuleAt] = if published.is_some() {
+            &[]
+        } else {
+            &self.pending
+        };
+        published.into_iter().flatten().map(String::as_str).chain(
+            pending
+                .iter()
+                .filter_map(|at| at.rule(ruleset)?.id.as_deref()),
+        )
+    }
+}
+
 /// Completed records from phase initialization live in the ruleset. A transaction
 /// owns the unfinished last record and every record produced by later rules.
 #[derive(Default)]

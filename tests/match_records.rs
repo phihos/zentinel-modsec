@@ -210,6 +210,29 @@ fn the_records_can_be_read_between_phases_and_again() {
 }
 
 #[test]
+fn the_ids_of_the_matched_rules_can_be_borrowed_before_and_after_they_are_copied() {
+    let mut tx = transaction(
+        r#"
+        SecRuleEngine On
+        SecAction "id:1,phase:1,pass,nolog,setvar:tx.seen=1"
+        SecRule ARGS "@contains a" "phase:1,pass,nolog"
+        SecRule ARGS "@contains a" "id:2,phase:1,pass,nolog"
+        SecRule ARGS "@contains zebra" "id:3,phase:1,pass,nolog"
+        SecRule ARGS:a "@streq banana" "id:4,phase:2,pass,nolog,chain"
+        SecRule ARGS:b "@streq avocado" "t:none"
+        "#,
+        "/?a=banana&b=avocado",
+    );
+    assert_eq!(tx.matched_rule_ids().count(), 0);
+    tx.process_request_headers().unwrap();
+    assert_eq!(tx.matched_rule_ids().collect::<Vec<_>>(), ["1", "2"]);
+    assert_eq!(tx.matched_rules(), ["1", "2"]);
+    tx.process_request_body().unwrap();
+    assert_eq!(tx.matched_rule_ids().collect::<Vec<_>>(), ["1", "2", "4"]);
+    assert_eq!(tx.matched_rules(), ["1", "2", "4"]);
+}
+
+#[test]
 fn a_phase_that_ends_early_keeps_the_record_of_the_rule_that_ended_it() {
     let tx = run(
         r#"
