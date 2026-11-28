@@ -6,11 +6,13 @@ use std::sync::Arc;
 mod body;
 mod initial;
 mod record;
+mod report;
 
 use super::body::{BodyState, RequestSpool};
 use body::BodySide;
 pub(super) use initial::InitialState;
 use record::{MatchDataLog, MessageRecord, Records, RuleAt};
+use report::Reporting;
 
 use super::chain::ChainState;
 use super::control::{CtlDirective, TransactionControls, SUPPORTED_BODY_PROCESSORS};
@@ -102,6 +104,8 @@ pub struct Transaction {
     request_spool: Option<Box<RequestSpool>>,
     /// How far the response body has come.
     response_body_state: BodyState,
+    /// What the embedding application asked to have recorded.
+    reporting: Reporting,
 }
 
 /// The variable a rule matched on.
@@ -236,6 +240,7 @@ impl Transaction {
             request_body_state: BodyState::default(),
             request_spool: None,
             response_body_state: BodyState::default(),
+            reporting: Reporting::default(),
         };
         // Coraza shows a body only once its phase selected it.
         tx.request.body_withheld = tx.ruleset.options().coraza_body_policy;
@@ -892,6 +897,10 @@ impl Transaction {
                     for op in &on_match.setvar_ops {
                         self.apply_setvar(op, link_rule_id);
                     }
+                    if self.reporting.is_on() {
+                        let opens = n == 0 && !rule.is_chain && !chain_state.in_chain;
+                        self.report_match(RuleAt { phase, index: idx }, rule, opens);
+                    }
                     captures = m.captures;
                 }
 
@@ -937,6 +946,9 @@ impl Transaction {
                 };
                 if record_id && acting_rule.id.is_some() {
                     self.matched_rules.push(acting_at, &self.ruleset);
+                }
+                if record_id && self.reporting.is_on() {
+                    self.report_rule(acting_at, acting_rule);
                 }
 
                 // The acting rule's metadata, prepared at load, with its

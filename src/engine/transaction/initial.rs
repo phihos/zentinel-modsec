@@ -9,6 +9,7 @@
 //! and a transaction that starts with nothing in it takes the result over.
 
 use super::record::{MessageRecord, RuleAt};
+use super::report::{PreparedReport, Reporting};
 use super::{MatchedData, OpenRecord, Transaction};
 use crate::actions::{DisruptiveOutcome, FlowOutcome, SetVarOperation};
 use crate::engine::operand_macro;
@@ -30,6 +31,8 @@ pub(in crate::engine) struct InitialState {
     pub(super) matched_data: Vec<MatchedData>,
     /// Whether the last record still waits for its variable and value.
     open_record: Option<OpenRecord>,
+    /// What an embedding application may ask to have recorded.
+    report: PreparedReport,
 }
 
 impl InitialState {
@@ -41,6 +44,7 @@ impl InitialState {
         // ruleset stays empty. Its default status goes unused: no rule that
         // can intervene is run here once it matches.
         let mut scratch = Transaction::new(Arc::default(), 0);
+        scratch.reporting = Reporting::of_every_match();
         let mut open_record = None;
         let mut count = 0;
         let mut matches = Vec::new();
@@ -86,6 +90,7 @@ impl InitialState {
             captures: scratch.captures,
             matched_data: std::mem::take(scratch.matched_data.records_mut()),
             open_record,
+            report: scratch.reporting.into_prepared(),
         })
     }
 
@@ -110,6 +115,7 @@ impl InitialState {
             .matched_data
             .restore(&self.matched_data, self.open_record.is_some());
         *open_record = self.open_record;
+        transaction.reporting.restore(&self.report);
         self.rules
     }
 }

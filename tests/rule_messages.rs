@@ -115,3 +115,146 @@ SecRule ARGS:r "@streq milk" "t:none"
         }
     }
 }
+
+/// The message of rule `id` among those recorded for the application.
+fn recorded<'a>(
+    tx: &'a zentinel_modsec::Transaction,
+    id: &str,
+) -> &'a zentinel_modsec::engine::RuleMessage {
+    tx.rule_messages()
+        .iter()
+        .find(|m| m.rule_id.as_deref() == Some(id))
+        .unwrap_or_else(|| panic!("no message of rule {id}: {:?}", tx.rule_messages()))
+}
+
+#[test]
+fn recorded_messages_capture_match_time_values_before_later_rules_mutate_tx() {
+    let engine = ModSecurity::from_string(
+        r#"SecRuleEngine DetectionOnly
+SecAction "id:1,phase:1,pass,nolog,setvar:tx.score=0"
+SecRule ARGS:q "@rx ^evil$" "id:100,phase:2,pass,capture,msg:'score=%{tx.score}',logdata:'%{MATCHED_VAR_NAME}=%{tx.0}',setvar:tx.score=+5"
+SecAction "id:101,phase:2,pass,setvar:tx.score=99,setvar:tx.0=changed""#,
+    )
+    .unwrap();
+    let mut tx = engine.new_transaction();
+    tx.set_record_rule_messages(true);
+    tx.process_uri("/?q=evil", "GET", "HTTP/1.1").unwrap();
+    tx.process_request_headers().unwrap();
+    tx.process_request_body().unwrap();
+    let message = recorded(&tx, "100");
+    assert_eq!(message.msg.as_deref(), Some("score=5"));
+    assert_eq!(message.data.as_deref(), Some("ARGS:q=evil"));
+    let ids: Vec<_> = tx
+        .rule_messages()
+        .iter()
+        .map(|m| m.rule_id.as_deref())
+        .collect();
+    assert_eq!(
+        ids,
+        [Some("1"), Some("100"), Some("101")],
+        "a nolog rule is recorded too: the application applies its own policy"
+    );
+    assert_eq!(tx.messages().len(), 2, "{:?}", tx.messages());
+}
+
+#[test]
+fn failed_chains_record_no_message_and_completed_chains_use_starter_metadata() {
+    let engine = ModSecurity::from_string(
+        r#"SecRuleEngine DetectionOnly
+SecRule ARGS:first "@streq evil" "id:200,phase:2,pass,chain,msg:'completed chain: %{MATCHED_VAR}'"
+SecRule ARGS:last "@streq complete" "t:none""#,
+    )
+    .unwrap();
+    for (last, completes) in [("incomplete", false), ("complete", true)] {
+        let mut tx = engine.new_transaction();
+        tx.set_record_rule_messages(true);
+        tx.process_uri(&format!("/?first=evil&last={last}"), "GET", "HTTP/1.1")
+            .unwrap();
+        tx.process_request_headers().unwrap();
+        tx.process_request_body().unwrap();
+        assert_eq!(tx.rule_messages().len(), usize::from(completes));
+        if completes {
+            assert_eq!(tx.rule_messages()[0].rule_id.as_deref(), Some("200"));
+            assert_eq!(
+                tx.rule_messages()[0].msg.as_deref(),
+                Some("completed chain: complete")
+            );
+        }
+    }
+}
+
+#[test]
+fn messages_are_not_recorded_unless_asked_for_and_detection_goes_on() {
+    let engine = ModSecurity::from_string(
+        r#"SecRule REQUEST_METHOD "@streq GET" "id:400,phase:1,pass,msg:'request'""#,
+    )
+    .unwrap();
+    for record in [None, Some(false), Some(true)] {
+        let mut tx = engine.new_transaction();
+        if let Some(record) = record {
+            tx.set_record_rule_messages(true);
+            tx.set_record_rule_messages(record);
+        }
+        tx.process_uri("/", "GET", "HTTP/1.1").unwrap();
+        tx.process_request_headers().unwrap();
+        assert_eq!(tx.matched_rules(), ["400"]);
+        assert_eq!(tx.rule_messages().len(), usize::from(record == Some(true)));
+    }
+}
+
+#[test]
+fn a_recorded_message_keeps_the_captures_and_score_of_the_first_matching_value() {
+    let engine = ModSecurity::from_string(
+        r#"SecRuleEngine DetectionOnly
+SecAction "id:1,phase:1,pass,setvar:tx.score=0"
+SecRule ARGS:q "@rx ^evil(.)$" "id:500,phase:2,pass,capture,msg:'score=%{tx.score}',logdata:'%{MATCHED_VAR} capture=%{tx.1}',setvar:tx.score=+5""#,
+    ).unwrap();
+    let mut tx = engine.new_transaction();
+    tx.set_record_rule_messages(true);
+    tx.process_uri("/?q=evil1&q=evil2", "GET", "HTTP/1.1")
+        .unwrap();
+    tx.process_request_headers().unwrap();
+    tx.process_request_body().unwrap();
+    let message = recorded(&tx, "500");
+    assert_eq!(message.msg.as_deref(), Some("score=5"));
+    assert_eq!(message.data.as_deref(), Some("evil1 capture=1"));
+    assert_eq!(tx.anomaly_score(), 0);
+}
+
+#[test]
+fn recorded_messages_read_between_phases_keep_their_order() {
+    let engine = ModSecurity::from_string(
+        r#"SecRuleEngine On
+SecAction "id:1,phase:1,pass,msg:'initial'"
+SecRule &TX:missing "@eq 0" "id:2,phase:1,pass,nolog,msg:'%{MATCHED_VAR_NAME}'"
+SecRule ARGS:q "@streq tea" "id:3,phase:1,pass,msg:'header %{MATCHED_VAR}'"
+SecRule ARGS:q "@streq tea" "phase:1,pass,msg:'no id'"
+SecRule ARGS:q "@streq tea" "id:4,phase:2,pass,msg:'body %{MATCHED_VAR}'"
+"#,
+    )
+    .unwrap();
+    for read_between in [false, true] {
+        let mut tx = engine.new_transaction();
+        tx.set_record_rule_messages(true);
+        tx.process_uri("/?q=tea", "GET", "HTTP/1.1").unwrap();
+        tx.process_request_headers().unwrap();
+        if read_between {
+            assert_eq!(tx.rule_messages().len(), 3);
+        }
+        tx.process_request_body().unwrap();
+        let messages: Vec<_> = tx
+            .rule_messages()
+            .iter()
+            .map(|m| (m.rule_id.as_deref().unwrap(), m.msg.as_deref().unwrap()))
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                ("1", "initial"),
+                ("2", "&Tx"),
+                ("3", "header tea"),
+                ("4", "body tea")
+            ]
+        );
+    }
+}
