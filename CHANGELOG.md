@@ -171,6 +171,11 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 - `SecRule::explicit_actions` holds the actions a rule declares itself, beside the list merged with `SecDefaultAction`. With `CompileOptions::coraza_rule_semantics`, a link of a chain that a `SecRuleUpdateActionById` created may inherit a disruptive action but not declare one, as in Coraza.
 - `UpdateActionById::actions` parses the action list of a `SecRuleUpdateActionById` directive, as the compiler reads it with Coraza rule semantics.
 - `CompiledRuleset::diagnostics` lists what a configuration uses that the engine accepts and does not honour, as `LoadDiagnostic` values: the feature (`action`, `ctl`, `directive`, `macro`, `operator`, `transformation`, `variable`, `variable-regex`), its name, the reason, and the IDs of the rules that use it, a chain link under the ID of its chain. It covers what the compiler warns about at load and what it accepted silently: placeholder operators and transformations, actions that are not executed, unknown directives, macros on collections that are not resolved, and every target that is not implemented. Nothing more is logged.
+- `RESPONSE_HEADERS_NAMES` is resolved: the name of each response header, once per value.
+- `CompileOptions::received_header_names` reports a request or response header under the name it was received with (`REQUEST_HEADERS:User-Agent`) in `MATCHED_VAR_NAME`, in match data and as the value of `REQUEST_HEADERS_NAMES` and `RESPONSE_HEADERS_NAMES`, as ModSecurity v3 and Coraza do. `HashMapCollection::named()` builds a collection that folds its keys and keeps the name each value arrived under, and `ByteCollection::all_bytes_with_names()` lists key, name and value.
+- `CompileOptions::caseless_member_keys` finds an argument or a cookie whatever case a rule names it in and reports it under the name it was received with, as Coraza does, and names a count the way Coraza names it (`REQUEST_COOKIES:theme` for `&REQUEST_COOKIES:THEME`). `CompileOptions::CORAZA` selects both options.
+- With `CompileOptions::coraza_rule_semantics`, a macro of a collection named alone (`%{ARGS}`) is its member with the empty key, and a member of a collection of names (`%{ARGS_NAMES.id}`) is the value of that member.
+- `VariableName::seclang_name` gives the name a rule writes a variable with.
 
 ### Performance
 
@@ -194,6 +199,8 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 
 ### Changed
 
+- **A count is reported under its target, not under `&Args`.** A match on `&ARGS` or `&TX:score` named the variable by the engine's own variant behind an ampersand (`&Args`, `&Tx`, `&MatchedVars`) in `MATCHED_VAR_NAME`, match data and matched fields. It is named as ModSecurity v3 names it: `ARGS`, `TX:score`, and `TX:regex(^score)` for a key selected with a regular expression.
+- `CompileOptions::case_sensitive_key_regex` compares only the keys of the argument collections case-sensitively, as Coraza does. It applied to every collection but `TX`, so `REQUEST_HEADERS:/^X-Probe$/` selected nothing from headers stored in lower case.
 - `setsid`, `setuid`, `deprecatevar`, `exec`, `append` and `prepend` parse to their own `DataAction`, and `proxy`, `pause` and `xmlns` to the new `Action::Unsupported`. They were parsed as `noauditlog`, which replaced an `auditlog` of the same rule in the action list an application reads. None of them is executed, as before.
 - **`status` sets the response status of a rule that redirects or drops.**
   As in ModSecurity v3 (`actions/disruptive/redirect.cc`, `drop.cc`),
