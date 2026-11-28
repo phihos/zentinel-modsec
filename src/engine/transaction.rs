@@ -211,7 +211,7 @@ impl Transaction {
         } else {
             TransactionControls::default()
         };
-        Self {
+        let mut tx = Self {
             ruleset,
             request,
             response: ResponseData::new(),
@@ -233,7 +233,10 @@ impl Transaction {
             request_body_state: BodyState::default(),
             request_spool: None,
             response_body_state: BodyState::default(),
-        }
+        };
+        // Coraza shows a response body only once its phase selected it.
+        tx.response.body_withheld = tx.ruleset.options().coraza_body_policy;
+        tx
     }
 
     /// The identifier of this transaction, backing `UNIQUE_ID`.
@@ -479,6 +482,23 @@ impl Transaction {
     pub fn add_response_header(&mut self, name: &str, value: &str) -> Result<()> {
         self.response.add_header(name, value);
         Ok(())
+    }
+
+    /// Store the response's status code and protocol and process the
+    /// response headers (Phase 3).
+    ///
+    /// [`set_response_status`](Self::set_response_status) followed by
+    /// [`process_response_headers`](Self::process_response_headers), except
+    /// that a call that does not run the phase leaves the status and the
+    /// protocol the phase saw in place.
+    pub fn process_response_headers_with_status(
+        &mut self,
+        status: u16,
+        protocol: &str,
+    ) -> Result<()> {
+        self.process_headers(BodySide::Response, |tx| {
+            tx.set_response_status(status, protocol)
+        })
     }
 
     /// Process response headers (Phase 3).

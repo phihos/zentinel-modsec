@@ -142,6 +142,22 @@ impl Transaction {
         self.ruleset.body_config().response_access
     }
 
+    /// Whether the response is of a media type whose body is inspected:
+    /// one `SecResponseBodyMimeType` names. With none configured ModSecurity
+    /// inspects every response body and Coraza none.
+    ///
+    /// Valid once the response headers are in. A connector can skip
+    /// [`write_response_body`](Self::write_response_body) for a response
+    /// this says no to.
+    pub fn response_body_processable(&self) -> bool {
+        let types = &self.ruleset.body_config().response_mime_types;
+        if types.is_empty() {
+            return !self.ruleset.options().coraza_body_policy;
+        }
+        let media_type = self.response.media_type();
+        types.iter().any(|allowed| allowed == media_type)
+    }
+
     /// How many bytes of the request body are kept for inspection.
     pub fn request_body_buffered_len(&self) -> usize {
         self.request_spool
@@ -196,9 +212,15 @@ impl Transaction {
         }
         side.state_mut(self).processed = true;
         self.phase = phase;
-        if matches!(side, BodySide::Request) {
-            self.read_request_spool()?;
-            self.inspect_request_body();
+        match side {
+            BodySide::Request => {
+                self.read_request_spool()?;
+                self.inspect_request_body();
+            }
+            BodySide::Response => {
+                self.response.body_withheld =
+                    !(self.response_body_accessible() && self.response_body_processable());
+            }
         }
         self.run_callback(side)
     }

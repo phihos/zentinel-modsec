@@ -261,8 +261,8 @@ pub struct CompileOptions {
     pub coraza_multipart: bool,
     /// Leave bodies uninspected unless the configuration turns body access
     /// on, bound them by Coraza's default limits, inspect a response body
-    /// only for a configured media type, and let a `SecResponseBodyMimeType`
-    /// replace the types configured before it.
+    /// only for a configured media type and only in its own phase, and let a
+    /// `SecResponseBodyMimeType` replace the types configured before it.
     ///
     /// A body of exactly its limit has reached it, and a rejected request
     /// body answers 413, a response body 500. Each phase runs once and a

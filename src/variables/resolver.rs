@@ -508,7 +508,21 @@ impl<'a> VariableResolver<'a> {
             VariableName::ResponseStatus => {
                 scalar(visit, "RESPONSE_STATUS", response.status.to_string())
             }
+            VariableName::ResponseProtocol => {
+                scalar(visit, "RESPONSE_PROTOCOL", &response.protocol)
+            }
+            VariableName::ResponseBody if response.body_withheld => {
+                scalar(visit, "RESPONSE_BODY", "")
+            }
             VariableName::ResponseBody => scalar(visit, "RESPONSE_BODY", response.body_str()),
+            VariableName::ResponseContentLength if response.body_withheld => {
+                scalar(visit, "RESPONSE_CONTENT_LENGTH", "")
+            }
+            VariableName::ResponseContentLength => scalar(
+                visit,
+                "RESPONSE_CONTENT_LENGTH",
+                response.body_length().to_string(),
+            ),
             VariableName::ResponseContentType => {
                 scalar(visit, "RESPONSE_CONTENT_TYPE", &response.content_type)
             }

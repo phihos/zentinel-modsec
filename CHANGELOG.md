@@ -103,6 +103,16 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 - `SecRequestBodyInMemoryLimit`: a request body that outgrows it is kept in
   a private temporary file and read back when phase 2 inspects it. `tempfile`
   is a regular dependency for this.
+- `SecResponseBodyMimeType` selects the responses whose body phase 4
+  inspects: `RESPONSE_BODY` holds the body only when response body access is
+  on and the media type is a configured one, or none is configured.
+  `Transaction::response_body_processable()` tells a connector the answer
+  once the response headers are in. With `CompileOptions::coraza_body_policy`
+  no response body is inspected unless a type is configured.
+- `Transaction::process_response_headers_with_status` stores the response
+  status and protocol and runs phase 3 in one call. `RESPONSE_PROTOCOL` and
+  `RESPONSE_CONTENT_LENGTH`, the number of body bytes under inspection, are
+  resolved.
 
 ### Performance
 

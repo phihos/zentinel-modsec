@@ -448,6 +448,8 @@ impl VariableName {
             | VariableName::ReqBodyProcessorErrorMsg
             | VariableName::InboundDataError
             | VariableName::OutboundDataError
+            | VariableName::ResponseProtocol
+            | VariableName::ResponseContentLength
             | VariableName::MultipartBoundaryQuoted
             | VariableName::MultipartBoundaryWhitespace
             | VariableName::MultipartCrlfLfLines
@@ -464,9 +466,7 @@ impl VariableName {
             | VariableName::MultipartStrictCheck
             | VariableName::MultipartUnmatchedBoundary => true,
 
-            VariableName::ResponseProtocol
-            | VariableName::ResponseHeadersNames
-            | VariableName::ResponseContentLength
+            VariableName::ResponseHeadersNames
             | VariableName::RemoteHost
             | VariableName::RemoteUser
             | VariableName::Session

@@ -109,7 +109,7 @@ Request bodies need `SecRequestBodyAccess On`; feed them with
 `append_request_body()` before `process_request_body()`, or with
 `write_request_body()` to learn how much of a chunk `SecRequestBodyLimit` let
 in. Response phases are
-`process_response_headers()` and `process_response_body()`.
+`process_response_headers_with_status()` and `process_response_body()`.
 
 ### Detection only and anomaly scoring
 

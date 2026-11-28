@@ -16,6 +16,10 @@ pub struct ResponseData {
     /// Whether the body reached the response body limit. Backs
     /// `OUTBOUND_DATA_ERROR`.
     pub outbound_data_error: bool,
+    /// Whether the body is kept from `RESPONSE_BODY` and
+    /// `RESPONSE_CONTENT_LENGTH`: its phase has not selected it for
+    /// inspection.
+    pub body_withheld: bool,
     /// Content type.
     pub content_type: String,
 }
@@ -59,5 +63,15 @@ impl ResponseData {
     /// Get body length.
     pub fn body_length(&self) -> usize {
         self.body.len()
+    }
+
+    /// The media type of the response: its last `Content-Type` without the
+    /// parameters.
+    pub fn media_type(&self) -> &str {
+        self.content_type
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
     }
 }

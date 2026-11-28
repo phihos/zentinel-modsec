@@ -300,3 +300,169 @@ fn late_writes_after_an_explicit_body_end_fail_visibly() {
     ));
     assert_eq!(tx.write_request_body(b"").unwrap().consumed, 0);
 }
+
+#[test]
+fn body_access_defaults_off_without_disabling_query_rules() {
+    let engine = coraza(
+        r#"SecRuleEngine DetectionOnly
+SecRule ARGS_POST:x "@contains attack" "id:1,phase:2,pass"
+SecRule RESPONSE_BODY "@contains attack" "id:2,phase:4,pass"
+SecRule ARGS_GET:x "@contains attack" "id:3,phase:2,pass""#,
+    )
+    .unwrap();
+    let mut tx = engine.new_transaction();
+    tx.process_uri("/?x=attack", "POST", "HTTP/1.1").unwrap();
+    tx.add_request_header("Content-Type", "application/x-www-form-urlencoded")
+        .unwrap();
+    tx.process_request_headers().unwrap();
+    tx.append_request_body(b"x=attack").unwrap();
+    tx.process_request_body().unwrap();
+    tx.add_response_header("Content-Type", "text/plain")
+        .unwrap();
+    tx.process_response_headers_with_status(200, "HTTP/1.1")
+        .unwrap();
+    tx.append_response_body(b"attack").unwrap();
+    tx.process_response_body().unwrap();
+    assert_eq!(tx.matched_rules(), ["3"]);
+}
+
+#[test]
+fn response_reject_uses_status_500() {
+    let engine = coraza(
+        r#"SecResponseBodyAccess On
+SecResponseBodyMimeType text/plain
+SecResponseBodyLimit 4
+SecResponseBodyLimitAction Reject"#,
+    )
+    .unwrap();
+    let mut tx = engine.new_transaction();
+    tx.process_uri("/", "GET", "HTTP/1.1").unwrap();
+    tx.process_request_headers().unwrap();
+    tx.process_request_body().unwrap();
+    tx.add_response_header("Content-Type", "text/plain")
+        .unwrap();
+    tx.process_response_headers_with_status(200, "HTTP/1.1")
+        .unwrap();
+    tx.append_response_body(b"abcd").unwrap();
+    assert_eq!(tx.intervention().map(|it| it.status), Some(500));
+}
+
+#[test]
+fn response_access_and_mime_replacement_control_visible_body_bytes() {
+    for (policy, content_type, matches) in [
+        ("", "text/plain", false),
+        (
+            "SecResponseBodyMimeType text/plain",
+            "text/plain; charset=utf-8",
+            true,
+        ),
+        (
+            "SecResponseBodyMimeType text/plain\nSecResponseBodyMimeType text/html",
+            "text/plain",
+            false,
+        ),
+        (
+            "SecResponseBodyMimeType text/plain\nSecResponseBodyMimeTypesClear",
+            "text/plain",
+            false,
+        ),
+    ] {
+        let engine = coraza(&format!(
+            r#"SecRuleEngine DetectionOnly
+SecResponseBodyAccess On
+{policy}
+SecRule RESPONSE_BODY "@streq attack" "id:1,phase:4,pass""#
+        ))
+        .unwrap();
+        let mut tx = engine.new_transaction();
+        tx.process_uri("/", "GET", "HTTP/1.1").unwrap();
+        tx.process_request_headers().unwrap();
+        tx.process_request_body().unwrap();
+        tx.add_response_header("Content-Type", content_type)
+            .unwrap();
+        tx.process_response_headers_with_status(200, "HTTP/1.1")
+            .unwrap();
+        tx.append_response_body(b"attack").unwrap();
+        tx.process_response_body().unwrap();
+        tx.process_response_body().unwrap();
+        assert_eq!(tx.matched_rules().iter().any(|id| id == "1"), matches);
+    }
+}
+
+#[test]
+fn response_partial_observes_outbound_error_and_phase_four_once() {
+    let engine = coraza(
+        r#"SecResponseBodyAccess On
+SecResponseBodyMimeType text/plain
+SecResponseBodyLimit 4
+SecResponseBodyLimitAction ProcessPartial
+SecRule RESPONSE_BODY "@streq evil" "id:1,phase:4,pass,setvar:tx.runs=+1"
+SecRule OUTBOUND_DATA_ERROR "@streq 1" "id:2,phase:4,pass""#,
+    )
+    .unwrap();
+    let mut tx = engine.new_transaction();
+    tx.process_uri("/", "GET", "HTTP/1.1").unwrap();
+    tx.process_request_headers().unwrap();
+    tx.process_request_body().unwrap();
+    tx.add_response_header("Content-Type", "text/plain")
+        .unwrap();
+    tx.process_response_headers_with_status(200, "HTTP/1.1")
+        .unwrap();
+    assert_eq!(tx.write_response_body(b"evilTAIL").unwrap().consumed, 4);
+    assert_eq!(tx.write_response_body(b"tail").unwrap().consumed, 0);
+    tx.process_response_body().unwrap();
+    assert_eq!(tx.tx().get("runs"), Some(vec!["1"]));
+    assert_eq!(tx.matched_rules(), ["1", "2"]);
+}
+
+#[test]
+fn duplicate_response_headers_do_not_rerun_or_replace_the_phase_metadata() {
+    let engine = coraza(
+        r#"SecAction "id:1,phase:3,pass,setvar:tx.headers=+1"
+SecRule RESPONSE_STATUS "@eq 200" "id:2,phase:4,pass""#,
+    )
+    .unwrap();
+    let mut tx = engine.new_transaction();
+    tx.process_uri("/", "GET", "HTTP/1.1").unwrap();
+    tx.process_request_headers().unwrap();
+    tx.process_request_body().unwrap();
+    tx.process_response_headers_with_status(200, "HTTP/1.1")
+        .unwrap();
+    tx.process_response_headers_with_status(403, "HTTP/2.0")
+        .unwrap();
+    tx.process_response_body().unwrap();
+    assert_eq!(tx.tx().get("headers"), Some(vec!["1"]));
+    assert_eq!(tx.matched_rules(), ["1", "2"]);
+}
+
+#[test]
+fn response_media_types_accumulate_and_none_inspects_every_body_by_default() {
+    for (policy, content_type, matches) in [
+        ("", "application/octet-stream", true),
+        ("SecResponseBodyMimeType text/plain", "text/html", false),
+        (
+            "SecResponseBodyMimeType text/plain\nSecResponseBodyMimeType text/html",
+            "text/plain; charset=utf-8",
+            true,
+        ),
+        (
+            "SecResponseBodyMimeType text/plain\nSecResponseBodyMimeTypesClear",
+            "text/plain",
+            true,
+        ),
+    ] {
+        let engine = ModSecurity::from_string(&format!(
+            "{policy}\nSecRule RESPONSE_BODY \"@streq attack\" \"id:1,phase:4,pass\""
+        ))
+        .unwrap();
+        let mut tx = engine.new_transaction();
+        tx.add_response_header("Content-Type", content_type)
+            .unwrap();
+        tx.process_response_headers_with_status(200, "HTTP/1.1")
+            .unwrap();
+        assert_eq!(tx.response_body_processable(), matches, "{policy}");
+        tx.append_response_body(b"attack").unwrap();
+        tx.process_response_body().unwrap();
+        assert_eq!(tx.matched_rules().len(), usize::from(matches), "{policy}");
+    }
+}
