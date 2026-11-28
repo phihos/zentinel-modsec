@@ -73,3 +73,31 @@ SecRule ARGS|!ARGS:/^NAME$/ "@streq attack" "id:2,phase:2,pass""#;
     assert_eq!(matched_with(sensitive, config, "/?name=attack"), ["2"]);
     assert!(matched_with(sensitive, config, "/?NAME=attack").is_empty());
 }
+
+#[test]
+fn only_argument_keys_are_compared_case_sensitively_when_selected() {
+    let sensitive = CompileOptions {
+        case_sensitive_key_regex: true,
+        ..CompileOptions::default()
+    };
+    let config = r#"SecRuleEngine DetectionOnly
+SecRule REQUEST_HEADERS:/^X-PROBE$/ "@streq attack" "id:2,phase:2,pass"
+SecRule REQUEST_HEADERS|!REQUEST_HEADERS:/^X-PROBE$/ "@streq attack" "id:3,phase:2,pass"
+SecRule ARGS_NAMES:/^NAME$/ "@streq name" "id:4,phase:2,pass"
+SecRule ARGS_GET|!ARGS_GET:/^NAME$/ "@streq attack" "id:5,phase:2,pass""#;
+    for (options, expected) in [
+        (CompileOptions::default(), &["2", "4"][..]),
+        (sensitive, &["2", "5"]),
+    ] {
+        let mut parser = Parser::new();
+        parser.parse(config).unwrap();
+        let rules =
+            CompiledRuleset::compile_with_options(parser.into_directives(), options).unwrap();
+        let mut tx = ModSecurity::new(rules).new_transaction();
+        tx.process_uri("/?name=attack", "GET", "HTTP/1.1").unwrap();
+        tx.add_request_header("X-Probe", "attack").unwrap();
+        tx.process_request_headers().unwrap();
+        tx.process_request_body().unwrap();
+        assert_eq!(tx.matched_rules(), expected);
+    }
+}

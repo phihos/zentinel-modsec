@@ -20,12 +20,12 @@ pub struct VariableSpec {
 }
 
 impl VariableSpec {
-    /// Compare the keys a regex selects or excludes case-sensitively, as
-    /// Coraza does. `TX` keeps the caseless comparison: its keys are stored
-    /// in lower case, whatever case the expression is written in.
+    /// Compare the argument keys a regex selects or excludes
+    /// case-sensitively, as Coraza does. Any other collection keeps the
+    /// caseless comparison.
     pub fn match_key_case(&mut self) {
-        if let (Some(Selection::Regex(re)), false) =
-            (&mut self.selection, self.name == VariableName::Tx)
+        if let (Some(Selection::Regex(re)), true) =
+            (&mut self.selection, self.name.holds_arguments())
         {
             *re = re.case_sensitive();
         }
@@ -93,10 +93,12 @@ impl TargetExclusion {
         }
     }
 
-    /// Compare a key regex case-sensitively, unless it selects `TX` keys.
+    /// Compare a key regex case-sensitively, if it selects argument keys.
     fn match_key_case(&mut self) {
         if let Some(ExcludedMember::Regex(re)) = &mut self.member {
-            if !self.collection.eq_ignore_ascii_case("TX") {
+            let arguments =
+                VariableName::from_str(&self.collection).is_some_and(VariableName::holds_arguments);
+            if arguments {
                 *re = re.case_sensitive();
             }
         }
@@ -387,6 +389,19 @@ impl XmlTarget {
 }
 
 impl VariableName {
+    /// Whether this is a collection of request arguments or of their names.
+    pub(crate) fn holds_arguments(self) -> bool {
+        matches!(
+            self,
+            VariableName::Args
+                | VariableName::ArgsGet
+                | VariableName::ArgsPost
+                | VariableName::ArgsNames
+                | VariableName::ArgsGetNames
+                | VariableName::ArgsPostNames
+        )
+    }
+
     /// Whether the resolver can produce a value for this variable.
     ///
     /// A variable the parser accepts but the resolver has no arm for silently

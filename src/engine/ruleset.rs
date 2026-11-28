@@ -297,8 +297,9 @@ pub struct CompileOptions {
     /// Fail the load for a `@validateSchema` argument that is not a JSON
     /// Schema file, instead of keeping the rule as one that never matches.
     pub json_schema_only: bool,
-    /// Compare the keys a regex selects (`ARGS:/^user/`) case-sensitively,
-    /// except on `TX`, whose keys are stored in lower case.
+    /// Compare the argument keys a regex selects (`ARGS:/^user/`,
+    /// `ARGS_NAMES:/^user/`) case-sensitively. The keys of any other
+    /// collection are compared without regard to case either way.
     pub case_sensitive_key_regex: bool,
     /// Have `@detectXSS` take an attribute for a namespace vector only when
     /// its whole name is `xmlns` or `xlink`, not when it starts with either
