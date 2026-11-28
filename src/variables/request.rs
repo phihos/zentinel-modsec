@@ -76,6 +76,9 @@ pub struct RequestData {
     /// Whether the body is kept from `REQUEST_BODY` and
     /// `REQUEST_BODY_LENGTH`: no body processor that publishes it has run.
     pub body_withheld: bool,
+    /// Whether a match on a member of `ARGS` or `ARGS_NAMES` is reported
+    /// under the collection the member came from (`ARGS_GET:id`).
+    pub source_qualified_arguments: bool,
     /// Request body.
     pub body: Vec<u8>,
     /// Whether a parsed body is exposed as Coraza exposes it

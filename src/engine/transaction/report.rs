@@ -194,6 +194,22 @@ pub(in crate::engine) struct PreparedReport {
 }
 
 impl Transaction {
+    /// Report a match on a member of `ARGS` or `ARGS_NAMES` under the
+    /// collection the member came from: `ARGS_GET:id` or `ARGS_POST:id` for
+    /// `ARGS:id`, `ARGS_GET_NAMES:id` or `ARGS_POST_NAMES:id` for
+    /// `ARGS_NAMES:id`. Off by default; call it before processing the
+    /// request.
+    ///
+    /// An application that reports the offending input to its caller can
+    /// then say whether it was in the query string or in the body. The name
+    /// is the one [`matched_data`](Self::matched_data),
+    /// [`matched_fields`](Self::matched_fields) and `MATCHED_VAR_NAME` give.
+    /// Which values a rule tests, and what its exclusions take, does not
+    /// change; a count (`&ARGS`) is still that of the whole collection.
+    pub fn set_source_qualified_argument_names(&mut self, enabled: bool) {
+        self.request.source_qualified_arguments = enabled;
+    }
+
     /// Record the message of every rule that matches, for
     /// [`rule_messages`](Self::rule_messages). Off by default; call it
     /// before processing the request. It changes nothing about how rules

@@ -127,7 +127,7 @@ enum TargetName<'a> {
 impl TargetName<'_> {
     fn rendered(&self) -> String {
         match self {
-            Self::Value(name) => name.rendered(),
+            Self::Value(name) => name.reported(),
             Self::Count(variable) => format!("&{variable:?}"),
         }
     }

@@ -15,16 +15,31 @@ use std::fmt;
 pub struct ResolvedName<'a> {
     collection: &'static str,
     member: Option<Cow<'a, str>>,
+    /// The collection the member came from, for a transaction that reports
+    /// it in place of the one the rule named (`ARGS_GET` for `ARGS`).
+    source: Option<&'static str>,
 }
 
 impl<'a> ResolvedName<'a> {
-    /// The name reported in match data or compared with a target exclusion.
+    /// The name as the rule's target gives it, which a target exclusion is
+    /// compared with.
     pub(crate) fn rendered(&self) -> String {
+        self.joined(self.collection)
+    }
+
+    /// The name reported in match data: [`rendered`](Self::rendered), or
+    /// with the collection the member came from where the transaction
+    /// reports that.
+    pub(crate) fn reported(&self) -> String {
+        self.joined(self.source.unwrap_or(self.collection))
+    }
+
+    fn joined(&self, collection: &str) -> String {
         let Some(member) = &self.member else {
-            return self.collection.to_owned();
+            return collection.to_owned();
         };
-        let mut name = String::with_capacity(self.collection.len() + 1 + member.len());
-        name.push_str(self.collection);
+        let mut name = String::with_capacity(collection.len() + 1 + member.len());
+        name.push_str(collection);
         name.push(':');
         name.push_str(member);
         name
@@ -34,6 +49,7 @@ impl<'a> ResolvedName<'a> {
         Self {
             collection: name,
             member: None,
+            source: None,
         }
     }
 
@@ -41,6 +57,7 @@ impl<'a> ResolvedName<'a> {
         Self {
             collection,
             member: Some(member.into()),
+            source: None,
         }
     }
 }
@@ -288,8 +305,16 @@ impl<'a> VariableResolver<'a> {
 
             // Collections
             VariableName::Args => {
-                for collection in [&request.args_get, &request.args_post] {
-                    visit_collection(visit, collection, "ARGS", selection, false);
+                for (collection, source) in [
+                    (&request.args_get, "ARGS_GET"),
+                    (&request.args_post, "ARGS_POST"),
+                ] {
+                    let source = request.source_qualified_arguments.then_some(source);
+                    let mut visit = |mut name: ResolvedName<'s>, value| {
+                        name.source = source;
+                        visit(name, value)
+                    };
+                    visit_collection(&mut visit, collection, "ARGS", selection, false);
                 }
             }
             VariableName::ArgsGet => {
@@ -298,12 +323,19 @@ impl<'a> VariableResolver<'a> {
             VariableName::ArgsPost => {
                 visit_collection(visit, &request.args_post, "ARGS_POST", selection, false)
             }
-            VariableName::ArgsNames => visit_names(
-                visit,
-                &[&request.args_get, &request.args_post],
-                "ARGS_NAMES",
-                selection,
-            ),
+            VariableName::ArgsNames => {
+                for (collection, source) in [
+                    (&request.args_get, "ARGS_GET_NAMES"),
+                    (&request.args_post, "ARGS_POST_NAMES"),
+                ] {
+                    let source = request.source_qualified_arguments.then_some(source);
+                    let mut visit = |mut name: ResolvedName<'s>, value| {
+                        name.source = source;
+                        visit(name, value)
+                    };
+                    visit_names(&mut visit, &[collection], "ARGS_NAMES", selection);
+                }
+            }
             VariableName::ArgsGetNames => {
                 visit_names(visit, &[&request.args_get], "ARGS_GET_NAMES", selection)
             }
