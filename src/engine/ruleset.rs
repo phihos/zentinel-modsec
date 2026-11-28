@@ -228,6 +228,9 @@ pub struct CompileOptions {
     /// Fail the load for a `@validateSchema` argument that is not a JSON
     /// Schema file, instead of keeping the rule as one that never matches.
     pub json_schema_only: bool,
+    /// Compare the keys a regex selects (`ARGS:/^user/`) case-sensitively,
+    /// except on `TX`, whose keys are stored in lower case.
+    pub case_sensitive_key_regex: bool,
 }
 
 impl CompileOptions {
@@ -238,6 +241,7 @@ impl CompileOptions {
         literal_regex_arguments: true,
         coraza_rule_semantics: true,
         json_schema_only: true,
+        case_sensitive_key_regex: true,
     };
 }
 
@@ -339,7 +343,12 @@ impl CompiledRuleset {
                         ParserRuleEngineMode::DetectionOnly => RuleEngineMode::DetectionOnly,
                     };
                 }
-                Directive::SecRule(rule) => {
+                Directive::SecRule(mut rule) => {
+                    if options.case_sensitive_key_regex {
+                        rule.variables
+                            .iter_mut()
+                            .for_each(VariableSpec::match_key_case);
+                    }
                     // A chained rule inherits the phase of its chain starter.
                     // ModSecurity does not allow a `phase` action on
                     // continuation rules, so deriving it from the rule's own

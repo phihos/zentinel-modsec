@@ -37,9 +37,20 @@ impl KeyRegex {
     /// The expression `source` (without its slashes), compiled, or the copy
     /// already compiled for an earlier rule naming the same one.
     pub fn new(source: &str) -> Self {
-        static COMPILED: LazyLock<RwLock<HashMap<Arc<str>, Compiled>>> =
-            LazyLock::new(Default::default);
-        if let Some((source, compiled)) = COMPILED
+        Self::compile(source, true)
+    }
+
+    /// The same expression, finding only keys written in the same case.
+    pub fn case_sensitive(&self) -> Self {
+        Self::compile(&self.source, false)
+    }
+
+    fn compile(source: &str, caseless: bool) -> Self {
+        type Cache = LazyLock<RwLock<HashMap<Arc<str>, Compiled>>>;
+        static CASE_SENSITIVE: Cache = LazyLock::new(Default::default);
+        static CASELESS: Cache = LazyLock::new(Default::default);
+        let cache = if caseless { &CASELESS } else { &CASE_SENSITIVE };
+        if let Some((source, compiled)) = cache
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .get_key_value(source)
@@ -50,13 +61,13 @@ impl KeyRegex {
             };
         }
         let compiled = regex::bytes::RegexBuilder::new(source)
-            .case_insensitive(true)
+            .case_insensitive(caseless)
             .unicode(false)
             .build()
             .map(Arc::new)
             .map_err(|error| Arc::from(error.to_string()));
         let source: Arc<str> = Arc::from(source);
-        COMPILED
+        cache
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .entry(source.clone())

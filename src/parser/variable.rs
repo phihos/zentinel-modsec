@@ -19,6 +19,22 @@ pub struct VariableSpec {
     pub exclusions: Vec<TargetExclusion>,
 }
 
+impl VariableSpec {
+    /// Compare the keys a regex selects or excludes case-sensitively, as
+    /// Coraza does. `TX` keeps the caseless comparison: its keys are stored
+    /// in lower case, whatever case the expression is written in.
+    pub fn match_key_case(&mut self) {
+        if let (Some(Selection::Regex(re)), false) =
+            (&mut self.selection, self.name == VariableName::Tx)
+        {
+            *re = re.case_sensitive();
+        }
+        for exclusion in &mut self.exclusions {
+            exclusion.match_key_case();
+        }
+    }
+}
+
 /// A target a rule leaves out (`!ARGS:password`, `!REQUEST_COOKIES:/__utm/`, or
 /// one added by `SecRuleUpdateTargetById`), read once, with the rule: it is
 /// tested against every value the rule resolves.
@@ -74,6 +90,15 @@ impl TargetExclusion {
             (Some(_), None) => false,
             (Some(ExcludedMember::Key(wanted)), Some(key)) => key.eq_ignore_ascii_case(wanted),
             (Some(ExcludedMember::Regex(re)), Some(key)) => re.is_match(key),
+        }
+    }
+
+    /// Compare a key regex case-sensitively, unless it selects `TX` keys.
+    fn match_key_case(&mut self) {
+        if let Some(ExcludedMember::Regex(re)) = &mut self.member {
+            if !self.collection.eq_ignore_ascii_case("TX") {
+                *re = re.case_sensitive();
+            }
         }
     }
 
