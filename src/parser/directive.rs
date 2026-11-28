@@ -28,6 +28,9 @@ pub enum Directive {
     SecDataset(String, Vec<String>),
     /// SecDefaultAction directive - default actions for rules.
     SecDefaultAction(Vec<Action>),
+    /// SecComponentSignature directive - the signature of a component of
+    /// the ruleset, as written. It has no effect on rule evaluation.
+    SecComponentSignature(String),
     /// SecRuleRemoveById directive - remove rules by ID or ID range.
     SecRuleRemoveById(Vec<RuleIdSelector>),
     /// SecRuleRemoveByTag directive - remove rules carrying this exact tag.
@@ -67,9 +70,6 @@ pub enum Directive {
     SecResponseBodyMimeType(Vec<String>),
     /// SecResponseBodyMimeTypesClear directive.
     SecResponseBodyMimeTypesClear,
-    /// SecComponentSignature directive - the name and version of a ruleset,
-    /// as written. Rule evaluation does not read it.
-    SecComponentSignature(String),
     /// Include directive - include another file.
     Include(PathBuf),
     /// Unknown directive (logged and skipped).

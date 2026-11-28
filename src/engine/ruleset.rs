@@ -442,6 +442,7 @@ impl CompiledRuleset {
             ruleset.body_config = BodyConfig::coraza();
         }
         if options.coraza_rule_semantics {
+            validate_coraza_defaults(&directives)?;
             // Removals and action updates edit the rules declared before
             // them; nothing is left of either for the passes below.
             apply_rule_edits(&mut directives)?;
@@ -1199,6 +1200,55 @@ fn report_unsupported_xml_selectors(variables: &[VariableSpec], rule_id: &Option
              will match nothing"
         );
     }
+}
+
+/// Hold the `SecDefaultAction` directives a rule follows to what Coraza
+/// accepts of them: a phase, a disruptive action, no metadata but `logdata`
+/// and `status`, no transformation, and one directive for a phase.
+///
+/// Coraza validates the defaults it has gathered the next time it reads a
+/// rule, so those after the last rule are not looked at.
+fn validate_coraza_defaults(directives: &[Directive]) -> Result<()> {
+    let Some(last_rule) = directives
+        .iter()
+        .rposition(|d| matches!(d, Directive::SecRule(_) | Directive::SecAction(_)))
+    else {
+        return Ok(());
+    };
+    let mut defined = [false; 6];
+    let invalid = |reason: &str| Error::Config {
+        message: format!("SecDefaultAction {reason}"),
+    };
+    for directive in &directives[..last_rule] {
+        let Directive::SecDefaultAction(actions) = directive else {
+            continue;
+        };
+        let mut phase = 0;
+        let mut disruptive = false;
+        for action in actions {
+            match action {
+                Action::Metadata(MetadataAction::Phase(p)) => phase = usize::from(*p),
+                Action::Metadata(MetadataAction::LogData(_) | MetadataAction::Status(_)) => {}
+                Action::Metadata(_) => return Err(invalid("must not contain metadata actions")),
+                Action::Transformation(_) => {
+                    return Err(invalid("must not contain transformation actions"))
+                }
+                Action::Disruptive(_) => disruptive = true,
+                _ => {}
+            }
+        }
+        if !(1..=5).contains(&phase) {
+            return Err(invalid("must contain a phase between 1 and 5"));
+        }
+        if !disruptive {
+            return Err(invalid("must contain a disruptive action"));
+        }
+        if defined[phase] {
+            return Err(invalid("already defined for this phase"));
+        }
+        defined[phase] = true;
+    }
+    Ok(())
 }
 
 /// What a match of a rule with these actions does.

@@ -86,6 +86,9 @@ pub struct RequestData {
     /// into [`Self::xml`] and not into `args_post`, and `REQUEST_BODY` is
     /// empty once the XML, JSON or multipart processor has read the body.
     pub coraza_body_variables: bool,
+    /// Whether `REQUEST_URI` is the request target as Coraza normalizes it
+    /// (`CompileOptions::coraza_rule_semantics`), not as it was received.
+    pub coraza_request_uri: bool,
     /// The text and attributes of an XML body, named as the XML processor
     /// names them in `args_post`, when they are kept out of the arguments.
     pub xml: HashMapCollection,
@@ -118,8 +121,14 @@ impl RequestData {
     /// `QUERY_STRING` stays raw; its arguments are form-decoded.
     pub fn set_uri(&mut self, uri: &str) {
         self.uri_raw = uri.to_string();
+        let received = uri;
         let uri = uri.split_once('#').map_or(uri, |(before, _)| before);
-        self.uri = request_uri(&uri_decode(uri));
+        self.uri = if self.coraza_request_uri {
+            // Not decoded: the target as Go's net/url writes it back
+            coraza_request_uri(received).unwrap_or_else(|| received.to_string())
+        } else {
+            request_uri(&uri_decode(uri))
+        };
 
         if let Some((path, query)) = uri.split_once('?') {
             self.path = uri_decode(path);
@@ -751,6 +760,120 @@ const MAX_JSON_ARGS: usize = 4096;
 /// `serde_json` already refuses to *parse* beyond its own recursion limit;
 /// this bounds the separate recursion done here.
 const MAX_JSON_DEPTH: usize = 64;
+
+/// The end of the scheme a request target starts with, if it starts with one.
+fn scheme_end(input: &[u8]) -> Option<usize> {
+    if !input.first().is_some_and(u8::is_ascii_alphabetic) {
+        return None;
+    }
+    let colon = memchr::memchr(b':', input)?;
+    (input[..colon]
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(b)))
+    .then_some(colon)
+}
+
+/// Whether Go's `net/url` writes a path byte as it is.
+fn path_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"-_.~$&+,/:;=@".contains(&b)
+}
+
+/// The percent-decoded path of a request target without its query: the
+/// path after the authority of an absolute target, and nothing for one
+/// without a path. `None` for a malformed escape.
+fn decoded_target_path(input: &[u8]) -> Option<Vec<u8>> {
+    let path = match scheme_end(input).map(|colon| &input[colon + 1..]) {
+        Some(rest) if rest.starts_with(b"//") => {
+            let authority = &rest[2..];
+            &authority[memchr::memchr(b'/', authority).unwrap_or(authority.len())..]
+        }
+        Some(rest) if rest.starts_with(b"/") => rest,
+        Some(_) => &[],
+        None => input,
+    };
+    let mut decoded = Vec::with_capacity(path.len());
+    let mut bytes = path.iter().copied();
+    while let Some(byte) = bytes.next() {
+        if byte == b'%' {
+            let high = char::from(bytes.next()?).to_digit(16)?;
+            let low = char::from(bytes.next()?).to_digit(16)?;
+            decoded.push(((high << 4) | low) as u8);
+        } else {
+            decoded.push(byte);
+        }
+    }
+    Some(decoded)
+}
+
+/// `REQUEST_URI` as Coraza exposes it: the request target parsed and
+/// written again by Go's `net/url`, which drops a fragment, writes the
+/// scheme in lower case and, for a path it would not write as received,
+/// escapes the decoded path. `None` when that is the target as received,
+/// and for a target `net/url` does not parse, which Coraza keeps.
+fn coraza_request_uri(raw: &str) -> Option<String> {
+    // The bytes of the target: one that was not UTF-8 is escaped as itself
+    let raw = crate::bytes::request_bytes(raw);
+    let raw = &*raw;
+    let target = &raw[..memchr::memchr(b'#', raw).unwrap_or(raw.len())];
+    let raw_path = &raw[..memchr::memchr2(b'?', b'#', raw).unwrap_or(raw.len())];
+    let written = |bytes: &[u8]| Some(crate::bytes::text(bytes));
+    let fallback = || {
+        (target.len() != raw.len())
+            .then(|| written(target))
+            .flatten()
+    };
+    let (prefix, path) = if raw_path.starts_with(b"/") {
+        (&[][..], raw_path)
+    } else {
+        let Some(scheme_end) = scheme_end(raw_path) else {
+            return fallback();
+        };
+        let after_scheme = &raw_path[scheme_end + 1..];
+        let prefix_len = if let Some(authority) = after_scheme.strip_prefix(b"//") {
+            scheme_end + 3 + memchr::memchr(b'/', authority).unwrap_or(authority.len())
+        } else if after_scheme.starts_with(b"/") {
+            scheme_end + 1
+        } else {
+            // A rootless absolute request target is opaque to net/url.
+            raw_path.len()
+        };
+        raw_path.split_at(prefix_len)
+    };
+    let escape = path
+        .iter()
+        .any(|b| !(path_byte(*b) || b"!%'()*[]".contains(b)));
+    let lower_scheme = prefix
+        .split(|&b| b == b':')
+        .next()
+        .is_some_and(|p| p.iter().any(u8::is_ascii_uppercase));
+    if !escape && !lower_scheme {
+        return fallback();
+    }
+    let decoded = decoded_target_path(raw_path);
+    let Some(decoded) = decoded.filter(|_| !target.iter().any(u8::is_ascii_control)) else {
+        return fallback();
+    };
+    let mut out = Vec::with_capacity(target.len());
+    out.extend_from_slice(prefix);
+    if lower_scheme {
+        let end = memchr::memchr(b':', prefix).unwrap_or(prefix.len());
+        out[..end].make_ascii_lowercase();
+    }
+    if escape {
+        const HEX: &[u8] = b"0123456789ABCDEF";
+        for b in decoded {
+            if path_byte(b) {
+                out.push(b);
+            } else {
+                out.extend_from_slice(&[b'%', HEX[usize::from(b >> 4)], HEX[usize::from(b & 15)]]);
+            }
+        }
+    } else {
+        out.extend_from_slice(path);
+    }
+    out.extend_from_slice(&target[raw_path.len()..]);
+    written(&out)
+}
 
 /// Flatten a JSON value into `args`, naming each scalar by its path.
 ///

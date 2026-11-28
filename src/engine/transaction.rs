@@ -220,6 +220,7 @@ impl Transaction {
         let mut request = RequestData::new();
         request.unique_id = generate_unique_id();
         request.coraza_body_variables = ruleset.options().coraza_body_variables;
+        request.coraza_request_uri = ruleset.options().coraza_rule_semantics;
         let mut controls = if ruleset.options().coraza_target_exclusions {
             TransactionControls::with_regex_targets()
         } else {

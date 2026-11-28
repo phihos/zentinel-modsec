@@ -69,6 +69,16 @@ impl<'a> Lexer<'a> {
 
     /// Read a directive whose full argument is one literal, including unquoted spaces.
     pub(super) fn remaining_argument(&mut self) -> String {
+        let text = self.raw_remaining_argument();
+        ['"', '\'']
+            .into_iter()
+            .find_map(|quote| text.strip_prefix(quote)?.strip_suffix(quote))
+            .unwrap_or(&text)
+            .to_owned()
+    }
+
+    /// Read the rest of a directive as it is written, quotes included.
+    pub(super) fn raw_remaining_argument(&mut self) -> String {
         let mut text = String::new();
         let mut continued = false;
         loop {
@@ -94,12 +104,7 @@ impl<'a> Lexer<'a> {
                 break;
             }
         }
-        let text = text.trim();
-        ['"', '\'']
-            .into_iter()
-            .find_map(|quote| text.strip_prefix(quote)?.strip_suffix(quote))
-            .unwrap_or(text)
-            .to_owned()
+        text.trim().to_owned()
     }
 
     /// Read the name and records of a `SecDataset` directive. A trailing
