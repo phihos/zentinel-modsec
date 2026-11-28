@@ -23,18 +23,39 @@ impl Operator for DetectSqliOperator {
     }
 }
 
+/// libinjection has no XSS fingerprint; ModSecurity reports the whole input as
+/// the match (`detect_xss.cc` stores it as TX.0).
+fn xss_result(detected: bool, value: &str) -> OperatorResult {
+    if detected {
+        OperatorResult::matched(value.to_string())
+    } else {
+        OperatorResult::no_match()
+    }
+}
+
 /// XSS detection operator (@detectXSS).
 pub struct DetectXssOperator;
 
 impl Operator for DetectXssOperator {
     fn execute(&self, value: &str) -> OperatorResult {
-        // libinjection has no XSS fingerprint; ModSecurity reports the whole
-        // input as the match (`detect_xss.cc` stores it as TX.0).
-        if libinjection::xss::is_xss(value) {
-            OperatorResult::matched(value.to_string())
-        } else {
-            OperatorResult::no_match()
-        }
+        xss_result(libinjection::is_xss(value), value)
+    }
+
+    fn name(&self) -> &'static str {
+        "detectXSS"
+    }
+}
+
+/// `@detectXSS` reading namespace attributes as Coraza does: only an
+/// attribute named exactly `xmlns` or `xlink` is a vector.
+pub struct DetectXssWholeNamespaceNamesOperator;
+
+impl Operator for DetectXssWholeNamespaceNamesOperator {
+    fn execute(&self, value: &str) -> OperatorResult {
+        xss_result(
+            libinjection::is_xss_with_whole_namespace_names(value),
+            value,
+        )
     }
 
     fn name(&self) -> &'static str {

@@ -53,7 +53,16 @@ pub(super) const TYPE_ATTR_INDIRECT: Attribute = 4;
 /// Check if the input contains XSS (`libinjection_xss`).
 #[inline]
 pub fn is_xss(input: &str) -> bool {
-    libinjection_xss(input.as_bytes()) != LIBINJECTION_RESULT_FALSE
+    libinjection_xss(input.as_bytes(), false) != LIBINJECTION_RESULT_FALSE
+}
+
+/// As [`is_xss`], but an attribute is a namespace vector only when its whole
+/// name is `xmlns` or `xlink`, as Coraza's detector reads it. libinjection
+/// compares the first five bytes, so `xmlns:meta="urn:example"` is XSS to
+/// [`is_xss`] and not to this.
+#[inline]
+pub fn is_xss_with_whole_namespace_names(input: &str) -> bool {
+    libinjection_xss(input.as_bytes(), true) != LIBINJECTION_RESULT_FALSE
 }
 
 /// Detect XSS in input (`libinjection_xss`). libinjection reports no
@@ -277,7 +286,9 @@ fn is_black_tag(s: &[u8]) -> bool {
     false
 }
 
-fn is_black_attr(s: &[u8]) -> Attribute {
+/// `is_black_attr`. `whole_namespace_names` is not in C: it compares all of
+/// the name with `XMLNS` and `XLINK` where C compares five bytes.
+fn is_black_attr(s: &[u8], whole_namespace_names: bool) -> Attribute {
     let len = s.len();
     if len < 2 {
         return TYPE_NONE;
@@ -299,7 +310,8 @@ fn is_black_attr(s: &[u8]) -> Attribute {
         }
 
         // XMLNS can be used to create arbitrary tags
-        if cstrcasecmp_with_null(b"XMLNS", s, 5) == 0 || cstrcasecmp_with_null(b"XLINK", s, 5) == 0
+        let n = if whole_namespace_names { len } else { 5 };
+        if cstrcasecmp_with_null(b"XMLNS", s, n) == 0 || cstrcasecmp_with_null(b"XLINK", s, n) == 0
         {
             return TYPE_BLACK;
         }
@@ -342,7 +354,7 @@ fn is_black_url(s: &[u8]) -> bool {
 }
 
 /// `libinjection_is_xss`: one pass of the tokenizer from the state `flags`.
-fn libinjection_is_xss(s: &[u8], flags: Html5Flags) -> i32 {
+fn libinjection_is_xss(s: &[u8], flags: Html5Flags, whole_namespace_names: bool) -> i32 {
     let mut h5 = libinjection_h5_init(s, flags);
     let mut attr = TYPE_NONE;
     let mut parser_result;
@@ -366,7 +378,7 @@ fn libinjection_is_xss(s: &[u8], flags: Html5Flags) -> i32 {
                 }
             }
             Html5Type::ATTR_NAME => {
-                attr = is_black_attr(token);
+                attr = is_black_attr(token, whole_namespace_names);
             }
             Html5Type::ATTR_VALUE => {
                 // IE6,7,8 parsing works a bit differently so a whole <script>
@@ -384,7 +396,7 @@ fn libinjection_is_xss(s: &[u8], flags: Html5Flags) -> i32 {
                     TYPE_STYLE => return LIBINJECTION_RESULT_TRUE,
                     TYPE_ATTR_INDIRECT => {
                         // an attribute name is specified in a _value_
-                        if is_black_attr(token) != TYPE_NONE {
+                        if is_black_attr(token, whole_namespace_names) != TYPE_NONE {
                             return LIBINJECTION_RESULT_TRUE;
                         }
                     }
@@ -428,7 +440,7 @@ fn libinjection_is_xss(s: &[u8], flags: Html5Flags) -> i32 {
 
 /// `libinjection_xss`: the five passes. Non-zero (true or, in C, an error) is
 /// XSS, as `detect_xss.cc` tests it.
-fn libinjection_xss(s: &[u8]) -> i32 {
+fn libinjection_xss(s: &[u8], whole_namespace_names: bool) -> i32 {
     // Not in C, and it cannot change the result: without `<` the tokenizer
     // never reaches a tag, comment or doctype state (only `h5_state_data`
     // enters them, on `<`), and without `=` no attribute value follows an
@@ -445,7 +457,7 @@ fn libinjection_xss(s: &[u8]) -> i32 {
         Html5Flags::VALUE_DOUBLE_QUOTE,
         Html5Flags::VALUE_BACK_QUOTE,
     ] {
-        let result = libinjection_is_xss(s, flags);
+        let result = libinjection_is_xss(s, flags, whole_namespace_names);
         if result != LIBINJECTION_RESULT_FALSE {
             return result;
         }

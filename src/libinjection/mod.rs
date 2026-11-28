@@ -12,7 +12,7 @@ pub mod xss;
 mod xss_data;
 
 pub use sqli::{is_sqli, sqli_fingerprint};
-pub use xss::is_xss;
+pub use xss::{is_xss, is_xss_with_whole_namespace_names};
 
 /// Result of injection detection.
 #[derive(Debug, Clone)]

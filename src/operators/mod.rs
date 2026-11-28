@@ -13,7 +13,7 @@ mod validation;
 
 pub use comparison::{BeginsWithOperator, ContainsOperator, EndsWithOperator, StreqOperator};
 pub use comparison::{EqOperator, GeOperator, GtOperator, LeOperator, LtOperator};
-pub use detection::{DetectSqliOperator, DetectXssOperator};
+pub use detection::{DetectSqliOperator, DetectXssOperator, DetectXssWholeNamespaceNamesOperator};
 pub use national_id::ValidateNidOperator;
 pub use network::IpMatchOperator;
 pub use pattern::{PmOperator, RxOperator};

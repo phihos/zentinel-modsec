@@ -5,7 +5,10 @@ use crate::actions::{
 };
 use crate::error::Result;
 use crate::operators::schema::SchemaOperator;
-use crate::operators::{compile_operator, compile_with_dataset, NoMatchOperator, Operator};
+use crate::operators::{
+    compile_operator, compile_with_dataset, DetectXssWholeNamespaceNamesOperator, NoMatchOperator,
+    Operator,
+};
 use crate::parser::{
     Action, DataAction, Directive, FlowAction, MetadataAction, OperatorName, OperatorSpec, Parser,
     RuleEngineMode as ParserRuleEngineMode, RuleIdSelector, Selection, UpdateTargetById,
@@ -231,6 +234,10 @@ pub struct CompileOptions {
     /// Compare the keys a regex selects (`ARGS:/^user/`) case-sensitively,
     /// except on `TX`, whose keys are stored in lower case.
     pub case_sensitive_key_regex: bool,
+    /// Have `@detectXSS` take an attribute for a namespace vector only when
+    /// its whole name is `xmlns` or `xlink`, not when it starts with either
+    /// (`xmlns:meta`).
+    pub whole_xss_namespace_names: bool,
 }
 
 impl CompileOptions {
@@ -242,6 +249,7 @@ impl CompileOptions {
         coraza_rule_semantics: true,
         json_schema_only: true,
         case_sensitive_key_regex: true,
+        whole_xss_namespace_names: true,
     };
 }
 
@@ -390,6 +398,12 @@ impl CompiledRuleset {
                             })
                         })?;
                         (placeholder, rule.operator.negated)
+                    } else if options.whole_xss_namespace_names
+                        && rule.operator.name == OperatorName::DetectXss
+                    {
+                        let operator: Arc<dyn Operator> =
+                            Arc::new(DetectXssWholeNamespaceNamesOperator);
+                        (operator, rule.operator.negated)
                     } else {
                         compile_operator_reporting(
                             &rule.operator,
