@@ -100,7 +100,9 @@ pub(crate) fn compile_with_dataset(
         OperatorName::ValidateNid => Ok(Arc::new(ValidateNidOperator::new(argument)?)),
         OperatorName::NoMatch => Ok(Arc::new(NoMatchOperator)),
         OperatorName::UnconditionalMatch => Ok(Arc::new(UnconditionalMatchOperator)),
-        OperatorName::ValidateByteRange => Ok(Arc::new(ValidateByteRangeOperator::new(argument))),
+        OperatorName::ValidateByteRange => {
+            Ok(Arc::new(ValidateByteRangeOperator::try_new(argument)?))
+        }
         // Inline rules have no file, so their schemas resolve from the working
         // directory. An XML schema stays a placeholder below.
         OperatorName::ValidateSchema if schema::SchemaOperator::is_json_file(argument) => Ok(

@@ -3,6 +3,7 @@ use zentinel_modsec::operators::{
     ValidateUtf8EncodingOperator,
 };
 use zentinel_modsec::parser::OperatorName;
+use zentinel_modsec::ModSecurity;
 
 #[test]
 fn compiled_ranges_match_the_reference_at_every_byte_boundary() {
@@ -39,13 +40,20 @@ fn compiled_ranges_match_the_reference_at_every_byte_boundary() {
 }
 
 #[test]
-fn strict_ranges_reject_malformed_entries_and_lenient_ones_skip_them() {
+fn malformed_entries_fail_the_load_and_the_lenient_constructor_skips_them() {
     for entry in [
         "x", "256", "1-256", "2-3-4", "1-", ",0", "255,", "0,,9", "3 - 4", "%{}", "1,%{}%{",
     ] {
         let error = ValidateByteRangeOperator::try_new(entry)
             .err()
             .expect("invalid range");
+        assert!(error.to_string().contains("@validateByteRange"), "{error}");
+        // An operand with a macro is expanded and read for each evaluation.
+        if entry.contains("%{") {
+            continue;
+        }
+        let rules = format!(r#"SecRule ARGS:x "@validateByteRange {entry}" "id:1,phase:1,pass""#);
+        let error = ModSecurity::from_string(&rules).expect_err("invalid config");
         assert!(error.to_string().contains("@validateByteRange"), "{error}");
     }
     let empty = ValidateByteRangeOperator::try_new("").unwrap();
