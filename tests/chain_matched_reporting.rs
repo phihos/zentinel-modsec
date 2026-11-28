@@ -106,3 +106,55 @@ SecRule ARGS:b|ARGS:c|ARGS:d "@streq green" "t:none"
         ["ARGS:a", "ARGS:b"]
     );
 }
+
+#[test]
+fn concurrent_phase_reads_preserve_starter_link_and_anonymous_ids() {
+    let engine = ModSecurity::from_string(
+        r#"
+SecRule REQUEST_METHOD "@streq GET" "id:7,phase:1,pass,chain"
+SecRule REQUEST_URI "@streq /" "t:none"
+SecRule REQUEST_METHOD "@streq GET" "phase:1,pass"
+SecRule REQUEST_METHOD "@streq GET" "id:99,phase:2,pass"
+"#,
+    )
+    .unwrap();
+    let mut tx = engine.new_transaction();
+    tx.set_record_rule_messages(true);
+    tx.set_record_audit_messages(true);
+    tx.record_matched_fields(4, |name| Some(name));
+    tx.process_uri("/", "GET", "HTTP/1.1").unwrap();
+    tx.process_request_headers().unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                assert_eq!(tx.matched_rules(), ["7"]);
+                assert_eq!(tx.matched_rule_ids().collect::<Vec<_>>(), ["7"]);
+                let ids: Vec<_> = tx
+                    .matched_data()
+                    .iter()
+                    .map(|d| d.rule_id.as_deref())
+                    .collect();
+                assert_eq!(ids, [Some("7"), Some("7"), None]);
+                assert_eq!(tx.rule_messages().len(), 1);
+                assert_eq!(tx.audit_messages().len(), 1);
+                assert_eq!(
+                    tx.matched_fields().collect::<Vec<_>>(),
+                    [
+                        (Some("7"), "REQUEST_METHOD"),
+                        (Some("7"), "REQUEST_URI"),
+                        (None, "REQUEST_METHOD"),
+                    ]
+                );
+            });
+        }
+    });
+    tx.process_request_body().unwrap();
+    assert_eq!(tx.matched_rules(), ["7", "99"]);
+    assert_eq!(
+        tx.matched_data().last().unwrap().rule_id.as_deref(),
+        Some("99")
+    );
+    assert_eq!(tx.rule_messages().len(), 2);
+    assert_eq!(tx.audit_messages().len(), 2);
+    assert_eq!(tx.matched_fields().count(), 4);
+}
