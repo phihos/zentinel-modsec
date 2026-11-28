@@ -605,8 +605,20 @@ impl Transaction {
     /// `ctl:ruleEngine` overrides the ruleset's configured mode for the
     /// remainder of the transaction; with no override this is the ruleset's
     /// own mode.
-    fn engine_mode(&self) -> RuleEngineMode {
+    pub fn engine_mode(&self) -> RuleEngineMode {
         self.controls.engine_mode(self.ruleset.engine_mode())
+    }
+
+    /// The request as the rules saw it: its line, addresses, headers and
+    /// arguments. For an embedding application that reports on the
+    /// transaction once it has been inspected.
+    pub fn request_data(&self) -> &RequestData {
+        &self.request
+    }
+
+    /// The response as the rules saw it: its status and headers.
+    pub fn response_data(&self) -> &ResponseData {
+        &self.response
     }
 
     /// Run rules for a specific phase.
