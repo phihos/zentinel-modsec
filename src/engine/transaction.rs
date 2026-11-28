@@ -898,8 +898,8 @@ impl Transaction {
                         self.apply_setvar(op, link_rule_id);
                     }
                     if self.reporting.is_on() {
-                        let opens = n == 0 && !rule.is_chain && !chain_state.in_chain;
-                        self.report_match(RuleAt { phase, index: idx }, rule, opens);
+                        let at = RuleAt { phase, index: idx };
+                        self.report_match(at, rule, n == 0, chain_state.in_chain);
                     }
                     captures = m.captures;
                 }

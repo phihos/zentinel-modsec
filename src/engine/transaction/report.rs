@@ -7,12 +7,16 @@
 //! It wants it as the rule's first matching value left it: a later value
 //! overwrites the captures and the scores the message quotes.
 //!
+//! An application that writes an audit record wants more still: what each
+//! matching value of a rule, and each link of a chain, had to say.
+//!
 //! [`Transaction::messages`]: super::Transaction::messages
 
-use super::record::{MessageRecord, Records, RuleAt};
+use super::record::{MessageRecord, Record, Records, RuleAt};
 use super::Transaction;
 use crate::engine::intervention::RuleMessage;
-use crate::engine::ruleset::CompiledRule;
+use crate::engine::ruleset::{CompiledRule, CompiledRuleset};
+use std::sync::OnceLock;
 
 /// The records the embedding application asked for.
 #[derive(Default)]
@@ -22,13 +26,46 @@ pub(in crate::engine) struct Reporting {
     /// The message of a rule outside a chain as its first matching value
     /// left it, until the rule is through with its values.
     first_message: Option<MessageRecord>,
+    /// The message of every matching value, when asked for.
+    audit: Option<Box<AuditMessages>>,
+}
+
+/// The messages of the matching values of each rule that matched.
+#[derive(Default)]
+struct AuditMessages {
+    /// Those of the rule or chain being evaluated, which may yet fail.
+    open: Vec<MessageRecord>,
+    /// The rule `open` belongs to: a chain's starter.
+    open_for: Option<RuleAt>,
+    /// Those of every rule that matched, by rule.
+    completed: Vec<Vec<MessageRecord>>,
+    /// `completed` as a caller reads it, until the next rule matches.
+    published: OnceLock<Vec<Vec<RuleMessage>>>,
+}
+
+impl AuditMessages {
+    /// The messages of one rule. A chain link without an id of its own is
+    /// reported under its starter's.
+    fn publish(group: &[MessageRecord], ruleset: &CompiledRuleset) -> Vec<RuleMessage> {
+        let mut messages: Vec<RuleMessage> = group
+            .iter()
+            .filter_map(|record| record.publish(ruleset))
+            .collect();
+        let id = messages.first().and_then(|first| first.rule_id.clone());
+        for message in messages.iter_mut().skip(1) {
+            if message.rule_id.is_none() {
+                message.rule_id.clone_from(&id);
+            }
+        }
+        messages
+    }
 }
 
 impl Reporting {
     /// Whether a match has anything to record here.
     #[inline]
     pub(super) fn is_on(&self) -> bool {
-        self.rule_messages.is_some()
+        self.rule_messages.is_some() || self.audit.is_some()
     }
 
     /// What the leading rules of phase 1 leave behind in any transaction,
@@ -37,6 +74,7 @@ impl Reporting {
         Self {
             rule_messages: Some(Records::default()),
             first_message: None,
+            audit: Some(Box::default()),
         }
     }
 
@@ -47,6 +85,7 @@ impl Reporting {
                 .rule_messages
                 .map(Records::into_pending)
                 .unwrap_or_default(),
+            audit: self.audit.map(|audit| audit.completed).unwrap_or_default(),
         }
     }
 
@@ -55,12 +94,19 @@ impl Reporting {
         if let Some(messages) = &mut self.rule_messages {
             messages.restore(&prepared.rule_messages);
         }
+        if let Some(audit) = &mut self.audit {
+            **audit = AuditMessages {
+                completed: prepared.audit.clone(),
+                ..AuditMessages::default()
+            };
+        }
     }
 }
 
 /// What the leading rules of phase 1 record for an application that asks.
 pub(in crate::engine) struct PreparedReport {
     rule_messages: Vec<MessageRecord>,
+    audit: Vec<Vec<MessageRecord>>,
 }
 
 impl Transaction {
@@ -94,6 +140,42 @@ impl Transaction {
         }
     }
 
+    /// Record the message of every value that matches, for
+    /// [`audit_messages`](Self::audit_messages). Off by default; call it
+    /// before processing the request.
+    pub fn set_record_audit_messages(&mut self, enabled: bool) {
+        if !enabled {
+            self.reporting.audit = None;
+        } else if self.reporting.audit.is_none() {
+            self.reporting.audit = Some(Box::default());
+        }
+    }
+
+    /// For every rule with an id that matched, in order, the messages of
+    /// its matching values: each as the rule's `msg` and `logdata` read once
+    /// that value's `capture` and `setvar` had run. Empty unless
+    /// [`set_record_audit_messages`](Self::set_record_audit_messages) was
+    /// enabled first.
+    ///
+    /// A chain that matched in full is one entry. Its first message is its
+    /// starter's, expanded again when the last link has matched; the others
+    /// are those of the values its starter and links matched, each with the
+    /// metadata of its own rule and, for a link without an id, the id of the
+    /// starter. A rule that matched without a value, a `SecAction`, has one
+    /// message.
+    pub fn audit_messages(&self) -> &[Vec<RuleMessage>] {
+        match &self.reporting.audit {
+            Some(audit) => audit.published.get_or_init(|| {
+                audit
+                    .completed
+                    .iter()
+                    .map(|group| AuditMessages::publish(group, &self.ruleset))
+                    .collect()
+            }),
+            None => &[],
+        }
+    }
+
     /// The message of `rule`, which sits at `at`, as the transaction stands.
     /// A text without a macro is the rule's own and is not copied.
     fn message_record(&self, at: RuleAt, rule: &CompiledRule) -> MessageRecord {
@@ -110,11 +192,29 @@ impl Transaction {
     }
 
     /// A value matched `rule`, which sits at `at`, and the rule's `capture`
-    /// and `setvar` have run for it. `opens` when it is the first value of a
-    /// rule outside a chain.
-    pub(super) fn report_match(&mut self, at: RuleAt, rule: &CompiledRule, opens: bool) {
-        if opens && self.reporting.rule_messages.is_some() && rule.id.is_some() {
+    /// and `setvar` have run for it: the rule's `first` value or a later
+    /// one, of a rule that continues a chain (`in_chain`) or begins anew.
+    pub(super) fn report_match(
+        &mut self,
+        at: RuleAt,
+        rule: &CompiledRule,
+        first: bool,
+        in_chain: bool,
+    ) {
+        let begins = first && !in_chain;
+        if begins && !rule.is_chain && self.reporting.rule_messages.is_some() && rule.id.is_some() {
             self.reporting.first_message = Some(self.message_record(at, rule));
+        }
+        if self.reporting.audit.is_some() {
+            let record = self.message_record(at, rule);
+            if let Some(audit) = &mut self.reporting.audit {
+                if begins {
+                    // Whatever a chain that failed left behind.
+                    audit.open.clear();
+                    audit.open_for = Some(at);
+                }
+                audit.open.push(record);
+            }
         }
     }
 
@@ -131,5 +231,28 @@ impl Transaction {
                 messages.push(record, &self.ruleset);
             }
         }
+        // What is open belongs to this rule, or to a chain that failed
+        // before a rule that matched without a value to report.
+        let Some(audit) = &mut self.reporting.audit else {
+            return;
+        };
+        if audit.open_for.take() != Some(at) {
+            audit.open.clear();
+        }
+        // A chain's starter speaks for the chain as it completes, and a rule
+        // that matched without a value speaks now.
+        let speaks = rule.is_chain || audit.open.is_empty();
+        let record = speaks.then(|| self.message_record(at, rule));
+        let Some(audit) = &mut self.reporting.audit else {
+            return;
+        };
+        if let Some(record) = record {
+            match audit.open.first_mut() {
+                Some(first) if first.rule == at => *first = record,
+                _ => audit.open.insert(0, record),
+            }
+        }
+        audit.completed.push(std::mem::take(&mut audit.open));
+        audit.published.take();
     }
 }
