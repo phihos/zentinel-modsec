@@ -1630,6 +1630,12 @@ impl Transaction {
         // The rule's own text is copied only where TX has to own it.
         match change {
             SetVarChange::Set(value) => self.tx.set(name.into_owned(), value),
+            SetVarChange::Increment(n) | SetVarChange::Decrement(n)
+                if self.ruleset.options().wrapping_setvar =>
+            {
+                let subtract = matches!(change, SetVarChange::Decrement(_));
+                self.tx.add_wrapping(&name, n, subtract);
+            }
             SetVarChange::Increment(n) => self.tx.increment(&name, n),
             SetVarChange::Decrement(n) => self.tx.decrement(&name, n),
             SetVarChange::Delete => self.tx.delete(&name),

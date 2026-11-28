@@ -350,6 +350,9 @@ pub struct CompileOptions {
     /// Go's `strconv.Atoi` does: `7abc` and ` 7` are 0, where ModSecurity
     /// reads the digits an operand starts with.
     pub whole_integer_operands: bool,
+    /// Have `setvar` arithmetic wrap round at the ends of the signed 64-bit
+    /// range, as Go's does, where it saturates by default.
+    pub wrapping_setvar: bool,
 }
 
 impl CompileOptions {
@@ -371,6 +374,7 @@ impl CompileOptions {
         audit_controls: true,
         substring_within: true,
         whole_integer_operands: true,
+        wrapping_setvar: true,
     };
 
     /// The operator these options have in place of the one `name` and

@@ -224,6 +224,19 @@ impl TxCollection {
         self.decrement(&crate::bytes::text_cow(key), amount);
     }
 
+    /// Add `amount` to the number under `key`, or subtract it, wrapping
+    /// round at the ends of the signed 64-bit range.
+    pub fn add_wrapping(&mut self, key: &str, amount: i64, subtract: bool) {
+        let key = normalize(key);
+        let current = self.numeric(&key);
+        let result = if subtract {
+            current.wrapping_sub(amount)
+        } else {
+            current.wrapping_add(amount)
+        };
+        self.set_lowered(key, result.to_string());
+    }
+
     /// Note what became of the shared variable at `position`.
     fn change(&mut self, position: usize, change: Change) {
         match self
