@@ -7,7 +7,7 @@ mod body;
 mod initial;
 mod record;
 
-use super::body::BodyState;
+use super::body::{BodyState, RequestSpool};
 use body::BodySide;
 pub(super) use initial::InitialState;
 use record::{MatchDataLog, MessageRecord, Records, RuleAt};
@@ -96,6 +96,8 @@ pub struct Transaction {
     widths: Widths,
     /// How far the request body has come.
     request_body_state: BodyState,
+    /// The request body, once it has outgrown `SecRequestBodyInMemoryLimit`.
+    request_spool: Option<Box<RequestSpool>>,
     /// How far the response body has come.
     response_body_state: BodyState,
 }
@@ -229,6 +231,7 @@ impl Transaction {
             untouched: true,
             widths: Widths::default(),
             request_body_state: BodyState::default(),
+            request_spool: None,
             response_body_state: BodyState::default(),
         }
     }

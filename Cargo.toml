@@ -31,6 +31,8 @@ aho-corasick = "1.1"
 # Substring search over raw bytes (multipart boundaries). Already in the tree
 # through regex and aho-corasick.
 memchr = "2.7"
+# Private temporary files for request bodies above the in-memory limit
+tempfile = "3"
 
 # IP address matching
 ipnetwork = "0.21"
@@ -100,7 +102,6 @@ libmodsec-compare = []
 
 [dev-dependencies]
 criterion = { version = "0.8", features = ["html_reports"] }
-tempfile = "3"
 # Reading the OWASP CRS regression corpus in tests/crs_conformance.rs
 serde = { version = "1", features = ["derive"] }
 serde_yaml = "0.9"

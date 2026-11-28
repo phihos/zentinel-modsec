@@ -2,7 +2,9 @@
 //! header and body callbacks run.
 
 use super::Transaction;
-use crate::engine::body::{append_memory, BodyLimitAction, BodyState, BodyWriteResult};
+use crate::engine::body::{
+    append_memory, BodyLimitAction, BodyState, BodyWriteResult, RequestSpool,
+};
 use crate::engine::intervention::Intervention;
 use crate::engine::phase::Phase;
 use crate::engine::ruleset::RuleEngineMode;
@@ -77,7 +79,13 @@ impl BodySide {
 
     fn truncate(self, tx: &mut Transaction, len: usize) {
         let body = match self {
-            Self::Request => &mut tx.request.body,
+            Self::Request => {
+                if let Some(spool) = tx.request_spool.as_mut().filter(|_| len > 0) {
+                    return spool.truncate(len);
+                }
+                tx.request_spool = None;
+                &mut tx.request.body
+            }
             Self::Response => &mut tx.response.body,
         };
         if len == 0 {
@@ -136,7 +144,9 @@ impl Transaction {
 
     /// How many bytes of the request body are kept for inspection.
     pub fn request_body_buffered_len(&self) -> usize {
-        self.request.body.len()
+        self.request_spool
+            .as_ref()
+            .map_or(self.request.body.len(), |spool| spool.len())
     }
 
     /// How many bytes of the response body are kept for inspection.
@@ -187,9 +197,46 @@ impl Transaction {
         side.state_mut(self).processed = true;
         self.phase = phase;
         if matches!(side, BodySide::Request) {
+            self.read_request_spool()?;
             self.inspect_request_body();
         }
         self.run_callback(side)
+    }
+
+    /// Bring a request body kept in a temporary file back into memory, for
+    /// its processor and the rules of its phase.
+    fn read_request_spool(&mut self) -> Result<()> {
+        if let Some(mut spool) = self.request_spool.take() {
+            match spool.read() {
+                Ok(body) => self.request.body = body,
+                Err(error) => {
+                    self.request_body_state.failure = Some(error.to_string());
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Keep `data`, a part of the request body within `limit`, in memory up
+    /// to `SecRequestBodyInMemoryLimit` and in a temporary file beyond it.
+    fn append_request_body_within(&mut self, data: &[u8], limit: usize) -> Result<()> {
+        if let Some(spool) = &mut self.request_spool {
+            return spool.append(data).map_err(Error::BodySpoolIo);
+        }
+        let in_memory = self
+            .ruleset
+            .body_config()
+            .request_in_memory_limit
+            .map_or(limit, |configured| configured.min(limit));
+        if self.request.body.len() + data.len() <= in_memory {
+            return append_memory(&mut self.request.body, data, in_memory);
+        }
+        let mut spool = RequestSpool::new(&self.request.body).map_err(Error::BodySpoolIo)?;
+        spool.append(data).map_err(Error::BodySpoolIo)?;
+        self.request_spool = Some(Box::new(spool));
+        self.request.body = Vec::new();
+        Ok(())
     }
 
     /// Run the rules of the current phase, keeping a failure.
@@ -266,11 +313,11 @@ impl Transaction {
             result.limit_reached && !pending_headers && policy.action == BodyLimitAction::Reject;
         if !reject {
             let consumed = data.len().min(remaining);
-            let body = match side {
-                BodySide::Request => &mut self.request.body,
-                BodySide::Response => &mut self.response.body,
-            };
-            append_memory(body, &data[..consumed], policy.limit)?;
+            let bytes = &data[..consumed];
+            match side {
+                BodySide::Request => self.append_request_body_within(bytes, policy.limit)?,
+                BodySide::Response => append_memory(&mut self.response.body, bytes, policy.limit)?,
+            }
             result.consumed = consumed;
         }
         if result.limit_reached {
@@ -361,6 +408,72 @@ mod tests {
         ModSecurity::new(
             CompiledRuleset::compile_with_options(parser.into_directives(), options).unwrap(),
         )
+    }
+
+    #[test]
+    fn spilled_and_resident_forms_publish_the_same_prefix_in_phase_two() {
+        for threshold in [3, 8] {
+            let engine = coraza(&format!(
+                r#"
+SecRequestBodyAccess On
+SecRequestBodyLimit 8
+SecRequestBodyInMemoryLimit {threshold}
+SecRequestBodyLimitAction ProcessPartial
+SecRule REQUEST_BODY "@streq x=abcdef" "id:2,phase:2,pass"
+SecRule ARGS_POST:x "@streq abcdef" "id:3,phase:2,pass""#
+            ));
+            let mut tx = engine.new_transaction();
+            tx.add_request_header("Content-Type", "application/x-www-form-urlencoded")
+                .unwrap();
+            tx.write_request_body(b"x=a").unwrap();
+            assert!(tx.request_spool.is_none());
+            tx.write_request_body(b"bc").unwrap();
+            assert_eq!(tx.request_body_buffered_len(), 5);
+            assert_eq!(tx.request_spool.is_some(), threshold == 3);
+            if threshold == 3 {
+                assert_eq!(tx.request.body.capacity(), 0);
+            }
+            tx.process_request_headers().unwrap();
+            assert_eq!(tx.write_request_body(b"defghi").unwrap().consumed, 3);
+            assert_eq!(tx.matched_rules(), ["2", "3"]);
+            assert_eq!(tx.request_body_buffered_len(), 8);
+        }
+    }
+
+    #[test]
+    fn spooled_provisional_bytes_are_discarded_when_headers_disable_access() {
+        let engine = coraza(
+            r#"SecRequestBodyAccess On
+SecRequestBodyInMemoryLimit 2
+SecAction "id:1,phase:1,pass,ctl:requestBodyAccess=Off""#,
+        );
+        let mut tx = engine.new_transaction();
+        tx.write_request_body(b"sample").unwrap();
+        assert!(tx.request_spool.is_some());
+        tx.process_request_headers().unwrap();
+        assert!(tx.request_spool.is_none());
+        assert_eq!(tx.request_body_buffered_len(), 0);
+    }
+
+    #[test]
+    fn a_spooled_body_is_inspected_like_one_in_memory_by_default() {
+        let engine = ModSecurity::from_string(
+            r#"SecRequestBodyInMemoryLimit 2
+SecRule REQUEST_BODY "@streq x=attack" "id:1,phase:2,pass"
+SecRule ARGS_POST:x "@streq attack" "id:2,phase:2,pass""#,
+        )
+        .unwrap();
+        let mut tx = engine.new_transaction();
+        tx.add_request_header("Content-Type", "application/x-www-form-urlencoded")
+            .unwrap();
+        tx.process_request_headers().unwrap();
+        for chunk in [b"x=".as_slice(), b"att", b"ack"] {
+            assert_eq!(tx.write_request_body(chunk).unwrap().consumed, chunk.len());
+        }
+        assert!(tx.request_spool.is_some() && tx.request.body.is_empty());
+        assert_eq!(tx.request_body_buffered_len(), 8);
+        tx.process_request_body().unwrap();
+        assert_eq!(tx.matched_rules(), ["1", "2"]);
     }
 
     #[test]

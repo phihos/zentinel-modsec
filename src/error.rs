@@ -150,6 +150,10 @@ pub enum Error {
         source: std::collections::TryReserveError,
     },
 
+    /// The temporary file of a request body could not be written or read.
+    #[error("request body spool I/O failed: {0}")]
+    BodySpoolIo(#[source] std::io::Error),
+
     /// A header or body callback failed earlier and is not run again.
     #[error("previous {direction} callback failed: {message}")]
     BodyCallbackFailed {

@@ -2,6 +2,7 @@
 
 use crate::error::{Error, Result};
 pub use crate::parser::BodyLimitAction;
+use std::io::{Read, Seek, SeekFrom, Write};
 
 /// The body policy a ruleset was configured with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +98,67 @@ pub struct BodyWriteResult {
     pub inspection_complete: bool,
 }
 
+/// A request body kept in a private temporary file. Only its first `len`
+/// bytes count: a failed write or a body cut back after the header rules
+/// can leave more than that in the file.
+pub(crate) struct RequestSpool {
+    file: std::fs::File,
+    len: usize,
+    needs_seek: bool,
+}
+
+impl RequestSpool {
+    /// Start a file with what was kept in memory so far.
+    pub fn new(prefix: &[u8]) -> std::io::Result<Self> {
+        let mut file = tempfile::tempfile()?;
+        file.write_all(prefix)?;
+        Ok(Self {
+            file,
+            len: prefix.len(),
+            needs_seek: false,
+        })
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn truncate(&mut self, len: usize) {
+        if len < self.len {
+            self.len = len;
+            self.needs_seek = true;
+        }
+    }
+
+    pub fn append(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        if self.needs_seek {
+            self.file.seek(SeekFrom::Start(self.len as u64))?;
+        }
+        // A write that fails part-way leaves the cursor past the bytes that
+        // count; the next one starts over from there.
+        self.needs_seek = true;
+        self.file.write_all(bytes)?;
+        self.needs_seek = false;
+        self.len += bytes.len();
+        Ok(())
+    }
+
+    /// Read the body back into memory.
+    pub fn read(&mut self) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(self.len)
+            .map_err(|source| Error::BodyBufferAllocation { source })?;
+        bytes.resize(self.len, 0);
+        self.needs_seek = true;
+        self.file
+            .rewind()
+            .and_then(|_| self.file.read_exact(&mut bytes))
+            .map_err(Error::BodySpoolIo)?;
+        Ok(bytes)
+    }
+}
+
 /// Append `data` to `body`, growing it geometrically but never past `limit`.
 pub(crate) fn append_memory(body: &mut Vec<u8>, data: &[u8], limit: usize) -> Result<()> {
     let current = body.len();
@@ -131,4 +193,20 @@ pub(crate) struct BodyState {
     /// How much was kept before the chunk that reached the limit ahead of
     /// the header rules, to go back to if the limit turns out to reject.
     pub pending_reject_length: Option<usize>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RequestSpool;
+
+    #[test]
+    fn writes_after_truncation_overwrite_the_discarded_suffix() {
+        let mut spool = RequestSpool::new(b"first").unwrap();
+        spool.append(b"-old").unwrap();
+        spool.truncate(5);
+        spool.append(b"!").unwrap();
+        assert_eq!(spool.read().unwrap(), b"first!");
+        spool.append(b"?").unwrap();
+        assert_eq!(spool.read().unwrap(), b"first!?");
+    }
 }

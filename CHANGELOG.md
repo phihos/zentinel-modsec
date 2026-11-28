@@ -100,6 +100,9 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   and bytes written ahead of the header rules are provisional until those
   rules have settled the policy. A write after the body's phase fails with
   `Error::BodyAlreadyProcessed`.
+- `SecRequestBodyInMemoryLimit`: a request body that outgrows it is kept in
+  a private temporary file and read back when phase 2 inspects it. `tempfile`
+  is a regular dependency for this.
 
 ### Performance
 
