@@ -77,9 +77,14 @@ fn resolved(name: &str) -> bool {
 
 /// Replace every macro in `arg` with what `resolve` returns for it. A macro
 /// the engine does not resolve becomes an empty string.
+///
+/// `resolve` returns `None` for a member its collection does not hold. That
+/// macro becomes an empty string as well, or with `keep_absent`, as Coraza
+/// expands it, the text between its braces.
 pub(super) fn expand<'a>(
     arg: &'a str,
-    resolve: impl Fn(OperandMacro<'_>) -> Cow<'a, str>,
+    keep_absent: bool,
+    resolve: impl Fn(OperandMacro<'_>) -> Option<Cow<'a, str>>,
 ) -> Cow<'a, str> {
     let mut rest = arg;
     let mut copied = 0;
@@ -93,9 +98,12 @@ pub(super) fn expand<'a>(
         }
         let from = arg.len() - rest.len() + start;
         rest = &body[end + 1..];
-        let value = OperandMacro::parse(&body[..end])
-            .map(&resolve)
-            .unwrap_or_default();
+        let inner = &body[..end];
+        let value = match OperandMacro::parse(inner).map(&resolve) {
+            Some(Some(value)) => value,
+            Some(None) if keep_absent => Cow::Borrowed(inner),
+            _ => Cow::default(),
+        };
         if from == 0 && rest.is_empty() {
             return value;
         }
@@ -154,18 +162,32 @@ mod tests {
 
     #[test]
     fn whole_macros_can_borrow_and_interpolated_macros_keep_literal_text() {
-        fn resolve(_: OperandMacro<'_>) -> Cow<'static, str> {
-            Cow::Borrowed("book")
+        fn resolve(_: OperandMacro<'_>) -> Option<Cow<'static, str>> {
+            Some(Cow::Borrowed("book"))
         }
         assert!(matches!(
-            expand("%{tx.item}", resolve),
+            expand("%{tx.item}", false, resolve),
             Cow::Borrowed("book")
         ));
         assert_eq!(
-            expand("%{}-%{tx.item}-%{tx.item}", resolve),
+            expand("%{}-%{tx.item}-%{tx.item}", false, resolve),
             "%{}-book-book"
         );
-        assert_eq!(expand("%{}-%{unfinished", resolve), "%{}-%{unfinished");
+        assert_eq!(
+            expand("%{}-%{unfinished", false, resolve),
+            "%{}-%{unfinished"
+        );
+    }
+
+    #[test]
+    fn an_absent_member_expands_to_nothing_or_to_its_own_text() {
+        fn absent(_: OperandMacro<'_>) -> Option<Cow<'static, str>> {
+            None
+        }
+        assert_eq!(expand("a%{tx.item}b", false, absent), "ab");
+        assert_eq!(expand("a%{Tx.Item}b", true, absent), "aTx.Itemb");
+        // A macro the engine does not resolve is not a member that is absent.
+        assert_eq!(expand("a%{env.x}b", true, absent), "ab");
     }
 
     /// `expand` replaces exactly what `PATTERN` matches.
@@ -196,7 +218,7 @@ mod tests {
                     .unwrap_or_default()
             });
             assert_eq!(
-                expand(arg, |operand| resolve(operand).into()),
+                expand(arg, false, |operand| Some(resolve(operand).into())),
                 reference,
                 "argument {arg:?}"
             );

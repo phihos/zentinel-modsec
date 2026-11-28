@@ -1515,38 +1515,44 @@ impl Transaction {
     /// and a bare variable name (`%{REQUEST_METHOD}`), else a TX key of that
     /// name. A variable this engine does not resolve expands to nothing.
     fn expand_operator_macros<'a>(&'a self, arg: &'a str) -> Cow<'a, str> {
-        let tx =
-            |name: &str| Cow::Borrowed(self.tx.values(name).first().map_or("", String::as_str));
-        operand_macro::expand(arg, |operand| match operand {
-            OperandMacro::MatchedVar => {
-                Cow::Borrowed(self.matched_vars.last().map_or("", |(_, v)| v.as_str()))
-            }
-            OperandMacro::MatchedVarName => {
-                Cow::Borrowed(self.matched_vars.last().map_or("", |(n, _)| n.as_str()))
-            }
+        // `None` for a variable `TX` does not hold.
+        let tx = |name: &str| {
+            let value = self.tx.values(name).first()?;
+            Some(Cow::Borrowed(value.as_str()))
+        };
+        // Coraza expands a member its collection does not hold to the text
+        // of the macro, where ModSecurity expands it to nothing.
+        let keep_absent = self.ruleset.options().coraza_rule_semantics;
+        operand_macro::expand(arg, keep_absent, |operand| match operand {
+            OperandMacro::MatchedVar => Some(Cow::Borrowed(
+                self.matched_vars.last().map_or("", |(_, v)| v.as_str()),
+            )),
+            OperandMacro::MatchedVarName => Some(Cow::Borrowed(
+                self.matched_vars.last().map_or("", |(n, _)| n.as_str()),
+            )),
             OperandMacro::Tx(name) => tx(name),
-            OperandMacro::Bare(name) => self
-                .macro_variable(&name.to_ascii_uppercase())
-                .map(Cow::Owned)
-                .unwrap_or_else(|| tx(name)),
-            OperandMacro::RequestHeader(name) => Cow::Borrowed(
-                self.request
-                    .headers
-                    .values(&name.to_ascii_lowercase())
-                    .first()
-                    .map_or("", String::as_str),
-            ),
-            OperandMacro::Member(collection, name) => Cow::Owned(
-                self.macro_variable(&format!("{}:{}", collection.to_ascii_uppercase(), name))
-                    .unwrap_or_default(),
-            ),
+            OperandMacro::Bare(name) => {
+                Some(match self.macro_variable(&name.to_ascii_uppercase()) {
+                    Some(value) => Cow::Owned(value.unwrap_or_default()),
+                    None => tx(name).unwrap_or_default(),
+                })
+            }
+            OperandMacro::RequestHeader(name) => {
+                let headers = &self.request.headers;
+                let value = headers.values(&name.to_ascii_lowercase()).first()?;
+                Some(Cow::Borrowed(value.as_str()))
+            }
+            OperandMacro::Member(collection, name) => self
+                .macro_variable(&format!("{}:{}", collection.to_ascii_uppercase(), name))
+                .flatten()
+                .map(Cow::Owned),
         })
     }
 
     /// The first value of a variable written as a rule target (`ARGS:_method`,
-    /// `REQUEST_METHOD`), for a macro. `None` when the name is not a variable
-    /// this engine resolves.
-    fn macro_variable(&self, target: &str) -> Option<String> {
+    /// `REQUEST_METHOD`), for a macro, if it has a value. `None` when the
+    /// name is not a variable this engine resolves.
+    fn macro_variable(&self, target: &str) -> Option<Option<String>> {
         let spec = crate::parser::parse_single_variable(target).ok()?;
         if !spec.name.is_implemented() {
             return None;
@@ -1559,14 +1565,7 @@ impl Transaction {
             &self.matched_vars,
             &self.captures,
         );
-        Some(
-            resolver
-                .resolve(&spec)
-                .into_iter()
-                .next()
-                .map(|(_, v)| v)
-                .unwrap_or_default(),
-        )
+        Some(resolver.resolve(&spec).into_iter().next().map(|(_, v)| v))
     }
 
     /// Publish the captures of a `capture` rule as `TX:0`..`TX:9`.

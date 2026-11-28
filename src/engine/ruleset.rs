@@ -283,6 +283,9 @@ pub struct CompileOptions {
     /// for `status:0`, `redirect` and `drop`. The `ctl` of a chain link runs
     /// as the link matches, whether or not the chain completes.
     /// A rule removed for the transaction is not counted by `skip`.
+    /// A macro that names a member its collection does not hold
+    /// (`%{tx.missing}`, `%{ARGS.absent}`) expands to the text between its
+    /// braces, not to nothing.
     /// A rule that intervenes in the logging phase replaces the answer of
     /// the transaction and the phase goes on, and an `allow` does nothing
     /// while the engine only detects.
@@ -772,8 +775,9 @@ impl CompiledRuleset {
                         plan.repeated_chain = *repeated;
                     }
                 }
-                if options.substring_within {
-                    // The list is one string, not the words it is read as.
+                if options.substring_within || options.coraza_rule_semantics {
+                    // The list is one string, not the words it is read as,
+                    // or the text of the macro when `TX` does not hold it.
                     plans.iter_mut().for_each(|plan| plan.within_tx_key = None);
                 }
                 (*phase, plans)
