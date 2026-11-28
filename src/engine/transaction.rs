@@ -936,10 +936,24 @@ impl Transaction {
                     // the whole chain has matched. The starter's id is held
                     // back too, so a chain that later fails does not count as
                     // a match.
+                    //
+                    // Coraza runs the ctl of a link as the link matches,
+                    // whatever becomes of the chain.
+                    let eager = self.ruleset.options().coraza_rule_semantics;
+                    if eager {
+                        self.apply_controls(&on_match.control_ops, phase);
+                    }
                     if !chain_state.in_chain {
                         chain_state.start_chain(idx);
-                        pending_chain_actions = Some((idx, on_match.control_ops.iter().collect()));
-                    } else if let Some((_, held_controls)) = pending_chain_actions.as_mut() {
+                        let held = if eager {
+                            Vec::new()
+                        } else {
+                            on_match.control_ops.iter().collect()
+                        };
+                        pending_chain_actions = Some((idx, held));
+                    } else if let (Some((_, held_controls)), false) =
+                        (pending_chain_actions.as_mut(), eager)
+                    {
                         // A middle link: its ctl runs with the chain.
                         held_controls.extend(&on_match.control_ops);
                     }
@@ -1031,23 +1045,8 @@ impl Transaction {
                 // that ctl:ruleEngine=DetectionOnly on the same rule governs
                 // whether that rule blocks. The links' ctl held so far, then
                 // this rule's own.
-                for ctl in held_controls.into_iter().chain(&on_match.control_ops) {
-                    let directive = CtlDirective::parse(ctl);
-                    // A body limit set once the body is in has nothing left
-                    // to bound.
-                    let late = match directive {
-                        CtlDirective::RequestBodyLimit(_) => phase > Phase::RequestHeaders,
-                        CtlDirective::ResponseBodyLimit(_) => phase > Phase::ResponseHeaders,
-                        _ => false,
-                    };
-                    if !late {
-                        // REQBODY_PROCESSOR names the choice from here on.
-                        if let CtlDirective::RequestBodyProcessor(processor) = &directive {
-                            self.request.body_processor.clone_from(processor);
-                        }
-                        self.controls.apply(directive);
-                    }
-                }
+                self.apply_controls(held_controls, phase);
+                self.apply_controls(&on_match.control_ops, phase);
 
                 // Handle flow control
                 match &acting_rule.on_match.flow {
@@ -1161,6 +1160,31 @@ impl Transaction {
         }
 
         Ok(())
+    }
+
+    /// Apply the `ctl:` actions of a rule that matched in `phase`.
+    fn apply_controls<'c>(
+        &mut self,
+        controls: impl IntoIterator<Item = &'c ControlAction>,
+        phase: Phase,
+    ) {
+        for ctl in controls {
+            let directive = CtlDirective::parse(ctl);
+            // A body limit set once the body is in has nothing left
+            // to bound.
+            let late = match directive {
+                CtlDirective::RequestBodyLimit(_) => phase > Phase::RequestHeaders,
+                CtlDirective::ResponseBodyLimit(_) => phase > Phase::ResponseHeaders,
+                _ => false,
+            };
+            if !late {
+                // REQBODY_PROCESSOR names the choice from here on.
+                if let CtlDirective::RequestBodyProcessor(processor) = &directive {
+                    self.request.body_processor.clone_from(processor);
+                }
+                self.controls.apply(directive);
+            }
+        }
     }
 
     /// Take out of `matches`, the matches of the link at `depth` of a chain

@@ -280,7 +280,8 @@ pub struct CompileOptions {
     /// Validate rule defaults and expose normalized request URIs as Coraza
     /// does, apply `SecRuleUpdateActionById`, let a `SecRuleRemoveBy*` remove
     /// only the rules declared before it, and answer the status Coraza would
-    /// for `status:0`, `redirect` and `drop`.
+    /// for `status:0`, `redirect` and `drop`. The `ctl` of a chain link runs
+    /// as the link matches, whether or not the chain completes.
     pub coraza_rule_semantics: bool,
     /// Fail the load for a `@validateSchema` argument that is not a JSON
     /// Schema file, instead of keeping the rule as one that never matches.
