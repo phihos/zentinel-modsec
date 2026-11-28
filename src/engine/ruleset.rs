@@ -917,7 +917,7 @@ impl CompiledRuleset {
                     .collect();
                 if let Some(repeated) = &repeated_chains {
                     for (plan, repeated) in plans.iter_mut().zip(&repeated[phase_slot(*phase)]) {
-                        plan.repeated_chain = *repeated;
+                        plan.set_repeated_chain(*repeated);
                     }
                 }
                 if options.substring_within || options.coraza_rule_semantics {

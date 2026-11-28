@@ -21,6 +21,13 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   that name before the rule. `@pmFromDataset` takes each record as one phrase
   and captures the text it matched; `@ipMatchFromDataset` skips records that
   are not an address or network and captures nothing.
+- `@restpath` and `ARGS_PATH`, as in Coraza. `@restpath /orders/{id}` matches
+  a value the route template is found in and names the segment each
+  placeholder stands for as a member of `ARGS_PATH`, which the rules after it
+  read; `Transaction::add_path_argument` supplies the parameters of a route
+  the embedding application matched itself. `ARGS` and `ARGS_NAMES` read the
+  path arguments after the query string and the body, and a rule finds one
+  whatever case it names it in.
 - `@validateNid`, as in Coraza: `@validateNid cl <regex>` and
   `@validateNid us <regex>` validate the first ten values the expression
   finds as Chilean RUTs or US social security numbers. With `capture`, each

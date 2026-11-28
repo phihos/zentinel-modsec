@@ -23,6 +23,8 @@ pub struct RequestData {
     pub headers: HashMapCollection,
     /// GET arguments.
     pub args_get: HashMapCollection,
+    /// The parameters of the route (`ARGS_PATH`), once there is one.
+    args_path: Option<Box<HashMapCollection>>,
     /// POST arguments.
     pub args_post: HashMapCollection,
     /// Cookies.
@@ -680,11 +682,38 @@ impl RequestData {
         Ok(())
     }
 
-    /// Get all arguments (GET + POST combined).
+    /// Get all arguments (GET + POST combined, then those of the route).
     pub fn all_args(&self) -> Vec<(&str, &str)> {
         let mut all = self.args_get.all();
         all.extend(self.args_post.all());
+        if let Some(path) = self.path_arguments() {
+            all.extend(path.all());
+        }
         all
+    }
+
+    /// The parameters of the route (`ARGS_PATH`), if it has any.
+    pub fn path_arguments(&self) -> Option<&HashMapCollection> {
+        self.args_path.as_deref()
+    }
+
+    /// The parameters of the route, found whatever case a rule names them
+    /// in and reported as they were given.
+    fn path_arguments_mut(&mut self) -> &mut HashMapCollection {
+        self.args_path
+            .get_or_insert_with(|| Box::new(HashMapCollection::named()))
+    }
+
+    /// Add a parameter of the route the request was matched to.
+    pub fn add_path_argument(&mut self, name: &[u8], value: &[u8]) {
+        self.path_arguments_mut().add_bytes(name, value);
+    }
+
+    /// Set a parameter a route template found: it replaces the first value
+    /// of its name, as a second match of a route does.
+    pub(crate) fn set_route_parameter(&mut self, name: &str, value: &[u8]) {
+        self.path_arguments_mut()
+            .replace_first_or_add(name, &crate::bytes::text_cow(value));
     }
 }
 

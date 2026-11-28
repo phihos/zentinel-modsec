@@ -1,7 +1,7 @@
 //! Transaction processing for ModSecurity.
 
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 mod body;
 mod initial;
@@ -25,7 +25,7 @@ use super::ruleset::{CompiledRule, CompiledRuleset, RuleEngineMode};
 use super::scoring::ANOMALY_SCORE;
 use crate::actions::{DisruptiveOutcome, FlowOutcome, SetVarOp as RuleSetVar, SetVarOperation};
 use crate::error::Result;
-use crate::operators::{compile_operator, Operator};
+use crate::operators::{compile_operator, Operator, OperatorResult};
 use crate::parser::{
     Action, ControlAction, DataAction, OperatorName, OperatorSpec, Selection, VariableName,
     VariableSpec,
@@ -125,6 +125,34 @@ struct MatchedVariable {
     name: String,
     value: String,
     portion: Option<String>,
+}
+
+/// The parameters of a route, each under its name, as a rule found them.
+type RouteParameters = Mutex<Vec<(String, Vec<u8>)>>;
+
+/// A `@restpath` operator within a rule: it keeps the parameters of a route
+/// it matches for the transaction.
+struct RouteOperator {
+    route: Arc<dyn Operator>,
+    parameters: Arc<RouteParameters>,
+}
+
+impl Operator for RouteOperator {
+    fn execute(&self, value: &str) -> OperatorResult {
+        let mut parameters = self.parameters.lock().unwrap_or_else(|e| e.into_inner());
+        let value = crate::bytes::request_bytes(value);
+        let matched = self.route.route_parameters(&value, &mut |name, value| {
+            parameters.push((name.to_owned(), value.to_vec()));
+        });
+        OperatorResult {
+            matched,
+            ..Default::default()
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        self.route.name()
+    }
 }
 
 /// The name of a value a rule tests, rendered only when the value matches.
@@ -423,6 +451,23 @@ impl Transaction {
     pub fn add_request_header(&mut self, name: &str, value: &str) -> Result<()> {
         self.request.add_header(name, value);
         Ok(())
+    }
+
+    /// Add a parameter of the route the request was matched to, for
+    /// `ARGS_PATH`. `ARGS` and `ARGS_NAMES` read the parameters after the
+    /// arguments of the query string and the body.
+    ///
+    /// A rule finds a parameter whatever case it names it in, and a match
+    /// is reported under the name given here. `@restpath` supplies the
+    /// parameters of the template it matches the same way.
+    pub fn add_path_argument(&mut self, name: &str, value: &str) {
+        self.add_path_argument_bytes(name.as_bytes(), value.as_bytes());
+    }
+
+    /// Add a parameter of the route as the bytes the request carried, which
+    /// need not be UTF-8.
+    pub fn add_path_argument_bytes(&mut self, name: &[u8], value: &[u8]) {
+        self.request.add_path_argument(name, value);
     }
 
     /// Add a request header as the bytes the request carried, which need
@@ -911,10 +956,13 @@ impl Transaction {
                     Some(start) if self.ruleset.options().coraza_target_exclusions => &rules[start],
                     _ => rule,
                 };
-                self.evaluate_rule(rule, removals, plan, &mut matches)?;
-                if plan.is_some_and(|plan| plan.repeated_chain) {
-                    let starter = chain_state.chain_start.unwrap_or(idx);
-                    self.drop_repeated_matches(&rules[starter], idx - starter, rule, &mut matches);
+                match plan {
+                    Some(plan) if plan.out_of_line => {
+                        let starter = chain_state.chain_start.unwrap_or(idx);
+                        let chain = (&rules[starter], idx - starter);
+                        self.evaluate_out_of_line(rule, removals, plan, chain, &mut matches)?;
+                    }
+                    _ => self.evaluate_rule(rule, removals, plan, &mut matches)?,
                 }
             }
             let prepared = comparison.and_then(|comparison| comparison.record.as_ref());
@@ -1661,6 +1709,62 @@ impl Transaction {
             exclusions: Vec::new(),
         };
         Some(self.first_value(&spec))
+    }
+
+    /// Evaluate a rule whose plan asks for a step around its evaluation.
+    /// `chain` is the starter of the rule's chain and the rule's depth in it.
+    #[cold]
+    #[inline(never)]
+    fn evaluate_out_of_line(
+        &mut self,
+        rule: &CompiledRule,
+        removals: &CompiledRule,
+        plan: &RulePlan,
+        chain: (&CompiledRule, usize),
+        matches: &mut Vec<RuleMatch>,
+    ) -> Result<()> {
+        if plan.route {
+            self.evaluate_route_rule(rule, removals, plan, matches)?;
+        } else {
+            self.evaluate_rule(rule, removals, Some(plan), matches)?;
+        }
+        if plan.repeated_chain {
+            let (starter, depth) = chain;
+            self.drop_repeated_matches(starter, depth, rule, matches);
+        }
+        Ok(())
+    }
+
+    /// Evaluate a `@restpath` rule and make the parameters it finds for
+    /// its route members of `ARGS_PATH`, for the rules after it. The rule
+    /// names them whether or not it is negated.
+    fn evaluate_route_rule(
+        &mut self,
+        rule: &CompiledRule,
+        removals: &CompiledRule,
+        plan: &RulePlan,
+        matches: &mut Vec<RuleMatch>,
+    ) -> Result<()> {
+        let parameters = Arc::new(RouteParameters::default());
+        let recording = CompiledRule {
+            operator: Arc::new(RouteOperator {
+                route: Arc::clone(&rule.operator),
+                parameters: Arc::clone(&parameters),
+            }),
+            // A route template is not expanded: its braces are placeholders.
+            operand_has_macro: false,
+            ..rule.clone()
+        };
+        self.evaluate_rule(&recording, removals, Some(plan), matches)?;
+        let mut parameters = parameters.lock().unwrap_or_else(|e| e.into_inner());
+        if !parameters.is_empty() {
+            for (name, value) in parameters.drain(..) {
+                self.request.set_route_parameter(&name, &value);
+            }
+            // `ARGS` has members the phase did not start with.
+            self.widths = Widths::of(&self.request);
+        }
+        Ok(())
     }
 
     /// The first value of a variable written as a rule target (`ARGS:_method`,

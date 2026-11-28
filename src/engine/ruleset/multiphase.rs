@@ -221,12 +221,14 @@ pub(in crate::engine) fn split_target(
 fn earliest(name: VariableName) -> Option<Phase> {
     use VariableName::*;
     Some(match name {
-        ArgsGet | ArgsGetNames | ArgsCombinedSize | UniqueId | Time | TimeDay | TimeEpoch
-        | TimeHour | TimeMin | TimeMon | TimeSec | TimeWday | TimeYear | QueryString
-        | RemoteAddr | RemoteHost | RemotePort | RequestBasename | RequestFilename
-        | RequestLine | RequestMethod | RequestProtocol | RequestUri | RequestUriRaw
-        | ServerAddr | ServerName | ServerPort | RequestHeadersNames | RequestCookies
-        | RequestHeaders | Geo | RequestCookiesNames | Env => Phase::RequestHeaders,
+        ArgsGet | ArgsGetNames | ArgsPath | ArgsCombinedSize | UniqueId | Time | TimeDay
+        | TimeEpoch | TimeHour | TimeMin | TimeMon | TimeSec | TimeWday | TimeYear
+        | QueryString | RemoteAddr | RemoteHost | RemotePort | RequestBasename
+        | RequestFilename | RequestLine | RequestMethod | RequestProtocol | RequestUri
+        | RequestUriRaw | ServerAddr | ServerName | ServerPort | RequestHeadersNames
+        | RequestCookies | RequestHeaders | Geo | RequestCookiesNames | Env => {
+            Phase::RequestHeaders
+        }
         ArgsPost
         | ArgsPostNames
         | FilesCombinedSize

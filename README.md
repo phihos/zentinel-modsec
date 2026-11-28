@@ -202,7 +202,7 @@ lists the other changes in 0.7.0.
 **Operators:** `@rx`, `@pm`, `@pmf`, `@pmFromFile`, `@contains`, `@beginsWith`,
 `@endsWith`, `@streq`, `@within`, `@eq`, `@ne`, `@gt`, `@ge`, `@lt`, `@le`,
 `@detectSQLi`, `@detectXSS`, `@ipMatch`, `@ipMatchFromFile`,
-`@pmFromDataset`, `@ipMatchFromDataset`, `@validateNid`,
+`@pmFromDataset`, `@ipMatchFromDataset`, `@validateNid`, `@restpath`,
 `@validateUrlEncoding`, `@validateUtf8Encoding`, `@validateByteRange`,
 `@unconditionalMatch`, `@noMatch`. `@containsWord` and `@strmatch` are
 approximated by `@contains`.

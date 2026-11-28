@@ -376,6 +376,14 @@ impl<'a> VariableResolver<'a> {
                     };
                     visit_collection(&mut visit, collection, "ARGS", selection, false);
                 }
+                if let Some(path) = request.path_arguments() {
+                    visit_path_arguments(visit, request, path, selection, false);
+                }
+            }
+            VariableName::ArgsPath => {
+                if let Some(path) = request.path_arguments() {
+                    visit_named_collection(visit, path, "ARGS_PATH", selection);
+                }
             }
             VariableName::ArgsGet => {
                 visit_collection(visit, &request.args_get, "ARGS_GET", selection, false)
@@ -394,6 +402,9 @@ impl<'a> VariableResolver<'a> {
                         visit(name, value)
                     };
                     visit_names(&mut visit, &[collection], "ARGS_NAMES", selection, true);
+                }
+                if let Some(path) = request.path_arguments() {
+                    visit_path_arguments(visit, request, path, selection, true);
                 }
             }
             VariableName::ArgsGetNames => visit_names(
@@ -745,6 +756,30 @@ impl<'a> VariableResolver<'a> {
                 );
             }
         }
+    }
+}
+
+/// Visit the parameters of the route as `ARGS` reads them, or their names
+/// as `ARGS_NAMES` does, reported under `ARGS_PATH` where the transaction
+/// qualifies argument names by source.
+#[cold]
+#[inline(never)]
+fn visit_path_arguments<'s>(
+    visit: &mut impl FnMut(ResolvedName<'s>, Cow<'s, str>),
+    request: &RequestData,
+    path: &'s HashMapCollection,
+    selection: &'s Option<Selection>,
+    names: bool,
+) {
+    let source = request.source_qualified_arguments.then_some("ARGS_PATH");
+    let mut visit = |mut name: ResolvedName<'s>, value| {
+        name.source = source;
+        visit(name, value)
+    };
+    if names {
+        visit_received_names(&mut visit, path, "ARGS_NAMES", selection, true);
+    } else {
+        visit_named_collection(&mut visit, path, "ARGS", selection);
     }
 }
 

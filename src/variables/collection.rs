@@ -411,6 +411,31 @@ impl HashMapCollection {
         }
     }
 
+    /// Replace the first value `name` holds, and the name it arrived
+    /// under, leaving any other value of the key as it is, or add the value
+    /// to a key that holds none.
+    pub(crate) fn replace_first_or_add(&mut self, name: &str, value: &str) {
+        let key = self.key_of(name);
+        let Some(position) = self.data.get_index_of(&*key) else {
+            return self.add(name.to_owned(), value.to_owned());
+        };
+        let Some((key, values)) = self.data.get_index_mut(position) else {
+            return;
+        };
+        if key != name && values.names().is_none() {
+            let all = values.as_slice().to_vec();
+            *values = MemberValues::Named(Box::new(NamedValues::keyed(key, all)));
+        }
+        match values {
+            MemberValues::One(first) => *first = value.to_owned(),
+            MemberValues::Many(all) => all[0] = value.to_owned(),
+            MemberValues::Named(named) => {
+                named.names[0] = ReceivedName::new(key, name.to_owned());
+                named.values[0] = value.to_owned();
+            }
+        }
+    }
+
     /// Add a value under `key` that arrived under `name`, all given as
     /// bytes: a header is found by its name in lower case and reported as
     /// it was received.

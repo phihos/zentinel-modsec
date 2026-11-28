@@ -121,3 +121,39 @@ SecRule ARGS "@streq books" "id:20,phase:2,pass""#,
         "ARGS_POST:json.Label"
     );
 }
+
+#[test]
+fn a_path_argument_is_read_among_args_and_reported_under_args_path() {
+    let engine = ModSecurity::from_string(
+        r#"SecRuleEngine On
+SecRequestBodyAccess On
+SecRule ARGS "@streq route" "id:1,phase:2,pass"
+SecRule ARGS_NAMES "@streq Route" "id:2,phase:2,pass"
+SecRule &ARGS "@eq 3" "id:3,phase:2,pass"
+SecRule ARGS|!ARGS:route "@streq route" "id:4,phase:2,pass"
+SecRule ARGS_COMBINED_SIZE "@eq 19" "id:5,phase:2,pass""#,
+    )
+    .unwrap();
+    for (enabled, expected) in [
+        (false, ["ARGS:Route", "ARGS_NAMES:Route"]),
+        (true, ["ARGS_PATH:Route", "ARGS_PATH:Route"]),
+    ] {
+        let mut tx = engine.new_transaction();
+        tx.set_source_qualified_argument_names(enabled);
+        tx.process_uri("/shop?Order=query", "POST", "HTTP/1.1")
+            .unwrap();
+        tx.add_path_argument("Route", "route");
+        tx.add_request_header("Content-Type", "application/x-www-form-urlencoded")
+            .unwrap();
+        tx.process_request_headers().unwrap();
+        tx.write_request_body(b"oRder=body").unwrap();
+        tx.process_request_body().unwrap();
+        assert_eq!(tx.matched_rules(), ["1", "2", "3", "5"]);
+        let names: Vec<_> = tx
+            .matched_data()
+            .iter()
+            .map(|m| m.variable.as_str())
+            .collect();
+        assert_eq!(names[..2], expected);
+    }
+}

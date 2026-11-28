@@ -8,6 +8,7 @@ mod national_id;
 mod network;
 mod pattern;
 mod requirements;
+mod restpath;
 pub(crate) use requirements::{is_dotted, is_token};
 pub(crate) mod schema;
 mod traits;
@@ -27,6 +28,7 @@ pub use national_id::ValidateNidOperator;
 pub use network::IpMatchOperator;
 pub(crate) use pattern::{literal_braces, RegexOptions};
 pub use pattern::{PmOperator, RxOperator};
+pub use restpath::RestPathOperator;
 pub use traits::{ByteOperatorResult, Operator, OperatorResult};
 pub use validation::{ValidateUrlEncodingOperator, ValidateUtf8EncodingOperator};
 
@@ -107,6 +109,7 @@ pub(crate) fn compile_with_dataset(
             Ok(Arc::new(IpMatchOperator::from_file(argument)?))
         }
         OperatorName::ValidateNid => Ok(Arc::new(ValidateNidOperator::new(argument)?)),
+        OperatorName::RestPath => Ok(Arc::new(RestPathOperator::new(argument)?)),
         OperatorName::NoMatch => Ok(Arc::new(NoMatchOperator)),
         OperatorName::UnconditionalMatch => Ok(Arc::new(UnconditionalMatchOperator)),
         OperatorName::ValidateByteRange => {

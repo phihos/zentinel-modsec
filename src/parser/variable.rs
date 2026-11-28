@@ -171,6 +171,9 @@ pub enum VariableName {
     // Request variables
     /// `ARGS`
     Args,
+    /// `ARGS_PATH`: the parameters of a route, which `@restpath` or the
+    /// embedding application supplies.
+    ArgsPath,
     /// `ARGS_GET`
     ArgsGet,
     /// `ARGS_POST`
@@ -455,6 +458,7 @@ impl VariableName {
         match self {
             VariableName::Xml
             | VariableName::Args
+            | VariableName::ArgsPath
             | VariableName::ArgsGet
             | VariableName::ArgsPost
             | VariableName::ArgsNames
@@ -583,6 +587,7 @@ macro_rules! variable_names {
 
 variable_names! {
     "ARGS" => VariableName::Args,
+    "ARGS_PATH" => VariableName::ArgsPath,
     "ARGS_GET" => VariableName::ArgsGet,
     "ARGS_POST" => VariableName::ArgsPost,
     "ARGS_NAMES" => VariableName::ArgsNames,
@@ -706,6 +711,7 @@ impl VariableName {
         matches!(
             self,
             Self::Args
+                | Self::ArgsPath
                 | Self::ArgsGet
                 | Self::ArgsPost
                 | Self::ArgsNames

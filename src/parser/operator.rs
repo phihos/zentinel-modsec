@@ -90,6 +90,8 @@ pub enum OperatorName {
     VerifyCpf,
     /// Validate national identifiers.
     ValidateNid,
+    /// Match a route template and name its parameters as `ARGS_PATH`.
+    RestPath,
 
     // Network
     /// IP address match.
@@ -156,6 +158,7 @@ static OPERATOR_MAP: phf::Map<&'static str, OperatorName> = phf_map! {
     "verifyssn" => OperatorName::VerifySsn,
     "verifycpf" => OperatorName::VerifyCpf,
     "validatenid" => OperatorName::ValidateNid,
+    "restpath" => OperatorName::RestPath,
     "ipmatch" => OperatorName::IpMatch,
     "ipmatchfromfile" => OperatorName::IpMatchFromFile,
     "ipmatchf" => OperatorName::IpMatchF,

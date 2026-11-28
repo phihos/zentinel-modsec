@@ -104,6 +104,12 @@ pub(super) struct RulePlan {
     /// Whether the rule is a link of a chain that a multiphase ruleset
     /// evaluates in more than one phase.
     pub(super) repeated_chain: bool,
+    /// Whether the rule's operator is `@restpath`, whose route parameters
+    /// the transaction keeps.
+    pub(super) route: bool,
+    /// Whether the rule is evaluated with a step of its own around it: a
+    /// link of a repeated chain, or a `@restpath` rule.
+    pub(super) out_of_line: bool,
 }
 
 /// What a rule's operator needs of a value made only of token bytes (letters,
@@ -245,12 +251,21 @@ impl RulePlan {
             sources,
             too_short: TooShort::of(rule),
             repeated_chain: false,
+            route: rule.operator_spec.name == OperatorName::RestPath,
+            out_of_line: rule.operator_spec.name == OperatorName::RestPath,
             targets: rule
                 .variables
                 .iter()
                 .map(|spec| plan_target(spec, shared_tx))
                 .collect(),
         }
+    }
+
+    /// Say whether the rule is a link of a chain that is evaluated in more
+    /// than one phase.
+    pub(super) fn set_repeated_chain(&mut self, repeated: bool) {
+        self.repeated_chain = repeated;
+        self.out_of_line = repeated || self.route;
     }
 
     /// Whether presence or width rules out every target before evaluation.
@@ -496,7 +511,7 @@ impl Widths {
                 present |= bit;
             }
         }
-        Self {
+        let mut widths = Self {
             present,
             collections: [
                 values(&request.args_get),
@@ -514,7 +529,22 @@ impl Widths {
                 names(&request.cookies),
                 Width::of(std::iter::once(request.path.as_str())),
             ],
+        };
+        if let Some(path) = request.path_arguments() {
+            widths.take_in_path_arguments(&request.args_get, path);
         }
+        widths
+    }
+
+    /// Count the parameters of the route with the query string: `ARGS` and
+    /// `ARGS_NAMES` read them next to it.
+    #[cold]
+    fn take_in_path_arguments(&mut self, query: &HashMapCollection, path: &HashMapCollection) {
+        let values = query.iter().chain(path.iter()).map(|(_, value)| value);
+        let names = query.iter().chain(path.iter()).map(|(name, _)| name);
+        self.present |= QUERY;
+        self.collections[0] = Width::of(values);
+        self.collections[1] = Width::of(names);
     }
 }
 

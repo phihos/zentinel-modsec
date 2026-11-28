@@ -144,6 +144,13 @@ pub trait Operator: Send + Sync {
         None
     }
 
+    /// Match `value` as a route and hand each parameter the route names to
+    /// `write`, with the bytes it stands for in `value`. Only `@restpath`
+    /// has parameters; the engine keeps them as `ARGS_PATH`.
+    fn route_parameters(&self, _value: &[u8], _write: &mut dyn FnMut(&str, &[u8])) -> bool {
+        false
+    }
+
     /// Get the operator name.
     fn name(&self) -> &'static str;
 
