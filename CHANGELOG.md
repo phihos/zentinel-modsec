@@ -21,6 +21,7 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 - A rule with a single TX macro as its `@within` operand can borrow the list
   entries from the transaction while evaluating its targets.
 - Use the request path length and alphabet to skip regex checks that cannot match `REQUEST_FILENAME`.
+- Prepare sparse TX regex selections over shared defaults when the ruleset loads. Each request checks transaction-local keys and reads current values in insertion order.
 
 ## [0.14.0] - 2026-11-28
 
