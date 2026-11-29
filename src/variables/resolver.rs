@@ -1,6 +1,6 @@
 //! Variable resolution engine.
 
-use super::collection::HashMapCollection;
+use super::collection::{HashMapCollection, MemberName, ReceivedName};
 use super::{RequestData, ResponseData, TxCollection};
 use crate::parser::{Selection, VariableName, VariableSpec, XmlTarget};
 use std::borrow::Cow;
@@ -14,28 +14,66 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedName<'a> {
     collection: &'static str,
-    member: Option<Cow<'a, str>>,
+    member: Option<Member<'a>>,
     /// The collection the member came from, for a transaction that reports
     /// it in place of the one the rule named (`ARGS_GET` for `ARGS`).
     source: Option<&'static str>,
+}
+
+/// The member of a collection a value was found as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Member<'a> {
+    /// Under the key the rule wrote or the collection holds.
+    Key(Cow<'a, str>),
+    /// Under a key of a collection that folds its keys, having arrived
+    /// under another name.
+    Received(&'a ReceivedName),
+}
+
+impl Member<'_> {
+    /// The key the member is found by.
+    fn key(&self) -> &str {
+        match self {
+            Self::Key(key) => key,
+            Self::Received(received) => MemberName::Received(received).key(),
+        }
+    }
+
+    /// The name the member is reported under: the one it arrived under,
+    /// where that is not its key.
+    fn reported(&self) -> &str {
+        match self {
+            Self::Key(key) => key,
+            Self::Received(received) => MemberName::Received(received).name(),
+        }
+    }
 }
 
 impl<'a> ResolvedName<'a> {
     /// The name as the rule's target gives it, which a target exclusion is
     /// compared with.
     pub(crate) fn rendered(&self) -> String {
-        self.joined(self.collection)
+        Self::joined(self.collection, self.member_key())
     }
 
-    /// The name reported in match data: [`rendered`](Self::rendered), or
-    /// with the collection the member came from where the transaction
-    /// reports that.
+    /// The name reported in match data: [`rendered`](Self::rendered), with
+    /// the collection the member came from where the transaction reports
+    /// that, and the name the member arrived under where its collection
+    /// keeps one.
     pub(crate) fn reported(&self) -> String {
-        self.joined(self.source.unwrap_or(self.collection))
+        Self::joined(
+            self.source.unwrap_or(self.collection),
+            self.member.as_ref().map(Member::reported),
+        )
     }
 
-    fn joined(&self, collection: &str) -> String {
-        let Some(member) = &self.member else {
+    /// The member's key, which selections and exclusions compare.
+    fn member_key(&self) -> Option<&str> {
+        self.member.as_ref().map(Member::key)
+    }
+
+    fn joined(collection: &str, member: Option<&str>) -> String {
+        let Some(member) = member else {
             return collection.to_owned();
         };
         let mut name = String::with_capacity(collection.len() + 1 + member.len());
@@ -56,7 +94,19 @@ impl<'a> ResolvedName<'a> {
     fn member(collection: &'static str, member: impl Into<Cow<'a, str>>) -> Self {
         Self {
             collection,
-            member: Some(member.into()),
+            member: Some(Member::Key(member.into())),
+            source: None,
+        }
+    }
+
+    /// A member of a collection that folds its keys.
+    fn named(collection: &'static str, name: MemberName<'a>) -> Self {
+        Self {
+            collection,
+            member: Some(match name {
+                MemberName::Key(key) => Member::Key(Cow::Borrowed(key)),
+                MemberName::Received(received) => Member::Received(received),
+            }),
             source: None,
         }
     }
@@ -65,7 +115,7 @@ impl<'a> ResolvedName<'a> {
 impl fmt::Display for ResolvedName<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.collection)?;
-        if let Some(member) = &self.member {
+        if let Some(member) = self.member.as_ref().map(Member::reported) {
             f.write_str(":")?;
             f.write_str(member)?;
         }
@@ -173,7 +223,7 @@ impl<'a> VariableResolver<'a> {
                 let excluded = spec
                     .exclusions
                     .iter()
-                    .any(|e| e.matches(name.collection, name.member.as_deref()));
+                    .any(|e| e.matches(name.collection, name.member_key()));
                 if !excluded {
                     visit(name, value);
                 }
@@ -234,12 +284,13 @@ impl<'a> VariableResolver<'a> {
         'a: 's,
     {
         let request: &'a RequestData = self.request;
-        keyed(
-            &mut visit,
-            "REQUEST_HEADERS",
-            key,
-            request.headers.values(lowered),
-        );
+        let headers = &request.headers;
+        if headers.is_named() {
+            named_members(&mut visit, "REQUEST_HEADERS", headers.named_values(lowered));
+        } else {
+            let values = headers.keyed_values(lowered);
+            keyed(&mut visit, "REQUEST_HEADERS", key, values);
+        }
     }
 
     /// Visit a variable's values by name.
@@ -693,6 +744,9 @@ fn visit_collection<'s>(
     selection: &'s Option<Selection>,
     lowercase_key: bool,
 ) {
+    if collection.is_named() {
+        return visit_named_collection(visit, collection, prefix, selection);
+    }
     match selection {
         Some(Selection::Key(key)) => {
             let lookup = if lowercase_key && key.bytes().any(|b| b.is_ascii_uppercase()) {
@@ -700,10 +754,29 @@ fn visit_collection<'s>(
             } else {
                 Cow::Borrowed(key.as_str())
             };
-            keyed(visit, prefix, key, collection.values(&lookup));
+            keyed(visit, prefix, key, collection.keyed_values(&lookup));
         }
         Some(Selection::Regex(pattern)) => members(visit, prefix, collection.iter_regex(pattern)),
         None => members(visit, prefix, collection.iter()),
+    }
+}
+
+/// [`visit_collection`] for a collection that folds its keys: each value
+/// is named as it arrived.
+#[cold]
+#[inline(never)]
+fn visit_named_collection<'s>(
+    visit: &mut impl FnMut(ResolvedName<'s>, Cow<'s, str>),
+    collection: &'s HashMapCollection,
+    prefix: &'static str,
+    selection: &'s Option<Selection>,
+) {
+    match selection {
+        Some(Selection::Key(key)) => named_members(visit, prefix, collection.named_values(key)),
+        Some(Selection::Regex(pattern)) => {
+            named_members(visit, prefix, collection.named_entries_regex(pattern))
+        }
+        None => named_members(visit, prefix, collection.named_entries()),
     }
 }
 
@@ -717,15 +790,44 @@ fn visit_names<'s>(
     selection: &Option<Selection>,
 ) {
     for collection in collections {
+        if collection.is_named() {
+            visit_received_names(visit, collection, prefix, selection);
+            continue;
+        }
         for (key, _) in collection.iter() {
-            let selected = match selection {
-                Some(Selection::Key(sel)) => key.eq_ignore_ascii_case(sel),
-                Some(Selection::Regex(pattern)) => pattern.is_match(key),
-                None => true,
-            };
-            if selected {
+            if selects_name(selection, key) {
                 visit(ResolvedName::member(prefix, key), Cow::Borrowed(key));
             }
+        }
+    }
+}
+
+/// Whether a `*_NAMES` selection takes the name stored under `key`.
+#[inline]
+fn selects_name(selection: &Option<Selection>, key: &str) -> bool {
+    match selection {
+        Some(Selection::Key(sel)) => key.eq_ignore_ascii_case(sel),
+        Some(Selection::Regex(pattern)) => pattern.is_match(key),
+        None => true,
+    }
+}
+
+/// [`visit_names`] for a collection that folds its keys: the values are
+/// the names as they arrived.
+#[cold]
+#[inline(never)]
+fn visit_received_names<'s>(
+    visit: &mut impl FnMut(ResolvedName<'s>, Cow<'s, str>),
+    collection: &'s HashMapCollection,
+    prefix: &'static str,
+    selection: &Option<Selection>,
+) {
+    for (name, _) in collection.named_entries() {
+        if selects_name(selection, name.key()) {
+            visit(
+                ResolvedName::named(prefix, name),
+                Cow::Borrowed(name.name()),
+            );
         }
     }
 }
@@ -738,6 +840,18 @@ fn members<'s>(
 ) {
     for (k, v) in entries {
         visit(ResolvedName::member(prefix, k), Cow::Borrowed(v));
+    }
+}
+
+/// Visit values of a collection that folds its keys, each named as it
+/// arrived.
+fn named_members<'s>(
+    visit: &mut impl FnMut(ResolvedName<'s>, Cow<'s, str>),
+    prefix: &'static str,
+    entries: impl Iterator<Item = (MemberName<'s>, &'s str)>,
+) {
+    for (name, value) in entries {
+        visit(ResolvedName::named(prefix, name), Cow::Borrowed(value));
     }
 }
 
@@ -765,6 +879,17 @@ mod tests {
             Some((collection, member)) => e.matches(collection, Some(member)),
             None => e.matches(key, None),
         }
+    }
+
+    #[test]
+    fn a_name_is_no_larger_for_keeping_the_name_a_member_arrived_under() {
+        use super::ResolvedName;
+        use std::mem::size_of;
+        // Every value a rule looks at is handed over with its name.
+        assert_eq!(
+            size_of::<ResolvedName<'_>>(),
+            size_of::<(&str, Option<std::borrow::Cow<'_, str>>, Option<&str>)>()
+        );
     }
 
     #[test]

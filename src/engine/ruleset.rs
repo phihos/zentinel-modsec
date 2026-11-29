@@ -408,6 +408,12 @@ pub struct CompileOptions {
     /// takes the whitespace of Latin-1 only, and `normalizePath` cleans a
     /// path as Go does.
     pub coraza_transformations: bool,
+    /// Report a request or response header under the name it was received
+    /// with (`REQUEST_HEADERS:User-Agent`) in `MATCHED_VAR_NAME`, in match
+    /// data and as the value of `REQUEST_HEADERS_NAMES`, where the default
+    /// reports the name in lower case, or as the rule's target wrote it.
+    /// A header is found whatever case a rule names it in either way.
+    pub received_header_names: bool,
 }
 
 impl CompileOptions {
@@ -435,6 +441,7 @@ impl CompileOptions {
         xss_match_reports_nothing: true,
         byte_regex: true,
         coraza_transformations: true,
+        received_header_names: true,
     };
 
     /// The operator these options have in place of the one `name` and

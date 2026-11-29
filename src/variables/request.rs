@@ -232,7 +232,12 @@ impl RequestData {
                 self.body_processor = "MULTIPART".to_string();
             }
         }
-        self.headers.add(lower, value.to_string());
+        if self.headers.is_named() {
+            // The collection folds the name itself and keeps it.
+            self.headers.add(name.to_string(), value.to_string());
+        } else {
+            self.headers.add(lower, value.to_string());
+        }
     }
 
     /// Parse a `Cookie` request header into the cookies collection.

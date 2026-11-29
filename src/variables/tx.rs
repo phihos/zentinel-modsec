@@ -149,7 +149,7 @@ impl TxCollection {
             .as_ref()
             .and_then(|shared| shared.find(key))
             .and_then(|(position, values)| self.shared_at(position, values))
-            .unwrap_or_else(|| self.data.values(key))
+            .unwrap_or_else(|| self.data.keyed_values(key))
     }
 
     /// Every `(key, value)` pair in insertion order, read in place. Keys are
@@ -173,13 +173,13 @@ impl TxCollection {
     /// every transaction of the ruleset they were prepared with.
     pub(crate) fn values_at(&self, key: &str, position: Option<usize>) -> &[String] {
         let Some(shared) = &self.shared else {
-            return self.data.values(key);
+            return self.data.keyed_values(key);
         };
         debug_assert_eq!(shared.find(key).map(|(found, _)| found), position);
         position
             .and_then(|position| shared.entry_at(position))
             .and_then(|(_, values)| self.shared_at(position?, values))
-            .unwrap_or_else(|| self.data.values(key))
+            .unwrap_or_else(|| self.data.keyed_values(key))
     }
 
     /// The `(key, value)` pairs whose stored, lowercased key matches

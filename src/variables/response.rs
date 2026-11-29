@@ -42,7 +42,12 @@ impl ResponseData {
 
     /// Add a response header.
     pub fn add_header(&mut self, name: &str, value: &str) {
-        self.headers.add(name.to_lowercase(), value.to_string());
+        if self.headers.is_named() {
+            // The collection folds the name itself and keeps it.
+            self.headers.add(name.to_string(), value.to_string());
+        } else {
+            self.headers.add(name.to_lowercase(), value.to_string());
+        }
 
         // Track content-type
         if name.eq_ignore_ascii_case("content-type") {

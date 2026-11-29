@@ -28,8 +28,8 @@ use crate::error::Result;
 use crate::operators::{compile_operator, Operator};
 use crate::parser::{Action, ControlAction, DataAction, OperatorName, OperatorSpec, VariableName};
 use crate::variables::{
-    Collection, MutableCollection, RequestData, ResolvedName, ResponseData, TxCollection,
-    VariableResolver, CAPTURE_KEYS,
+    Collection, HashMapCollection, MutableCollection, RequestData, ResolvedName, ResponseData,
+    TxCollection, VariableResolver, CAPTURE_KEYS,
 };
 
 /// Whether a lowercased Content-Type denotes a JSON body.
@@ -254,6 +254,11 @@ impl Transaction {
         request.unique_id = generate_unique_id();
         request.coraza_body_variables = ruleset.options().coraza_body_variables;
         request.coraza_request_uri = ruleset.options().coraza_rule_semantics;
+        let mut response = ResponseData::new();
+        if ruleset.options().received_header_names {
+            request.headers = HashMapCollection::named();
+            response.headers = HashMapCollection::named();
+        }
         let mut controls = if ruleset.options().coraza_target_exclusions {
             TransactionControls::with_regex_targets()
         } else {
@@ -265,7 +270,7 @@ impl Transaction {
         let mut tx = Self {
             ruleset,
             request,
-            response: ResponseData::new(),
+            response,
             tx: TxCollection::new(),
             phase: Phase::RequestHeaders,
             intervention: None,

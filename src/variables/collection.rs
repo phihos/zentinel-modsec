@@ -25,6 +25,10 @@ pub trait Collection: Send + Sync {
 /// A key and a value of a collection as the bytes a request carried.
 pub type BytePair<'a> = (Cow<'a, [u8]>, Cow<'a, [u8]>);
 
+/// The key a value is found under, the name it arrived under and the value,
+/// as the bytes a request carried.
+pub type NamedBytes<'a> = (Cow<'a, [u8]>, Cow<'a, [u8]>, Cow<'a, [u8]>);
+
 /// Byte access to a collection.
 ///
 /// A request can carry bytes that are not UTF-8. A collection keeps each of
@@ -43,6 +47,16 @@ pub trait ByteCollection: Collection {
                     crate::bytes::request_bytes(value),
                 )
             })
+            .collect()
+    }
+
+    /// The key each value is found under, the name it arrived under, and
+    /// the value, in insertion order. The two differ only in a collection
+    /// that folds its keys ([`HashMapCollection::named`]).
+    fn all_bytes_with_names(&self) -> Vec<NamedBytes<'_>> {
+        self.all_bytes()
+            .into_iter()
+            .map(|(key, value)| (key.clone(), key, value))
             .collect()
     }
 
@@ -88,6 +102,9 @@ pub trait MutableCollection: Collection {
 #[derive(Debug, Clone, Default)]
 pub struct HashMapCollection {
     data: IndexMap<String, MemberValues>,
+    /// Whether keys are folded and a value keeps the name it arrived under
+    /// ([`named`](Self::named)).
+    named: bool,
 }
 
 /// Most keys have one value. Allocate a list when another value arrives.
@@ -95,6 +112,59 @@ pub struct HashMapCollection {
 enum MemberValues {
     One(String),
     Many(Vec<String>),
+    /// Values of which at least one arrived under a name that is not the
+    /// key, in a collection that folds its keys.
+    Named(Box<NamedValues>),
+}
+
+/// The values of one key, each with the name it arrived under.
+#[derive(Clone)]
+struct NamedValues {
+    values: Vec<String>,
+    names: Vec<ReceivedName>,
+}
+
+/// The name a value arrived under, with the key it is found by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReceivedName {
+    key: String,
+    name: String,
+}
+
+impl ReceivedName {
+    fn new(key: &str, name: String) -> Self {
+        Self {
+            key: key.to_owned(),
+            name,
+        }
+    }
+}
+
+/// How one value of a collection that folds its keys is named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MemberName<'a> {
+    /// It arrived under its key.
+    Key(&'a str),
+    /// It arrived under another name.
+    Received(&'a ReceivedName),
+}
+
+impl<'a> MemberName<'a> {
+    /// The key the value is found by.
+    pub(crate) fn key(self) -> &'a str {
+        match self {
+            Self::Key(key) => key,
+            Self::Received(received) => &received.key,
+        }
+    }
+
+    /// The name the value arrived under.
+    pub(crate) fn name(self) -> &'a str {
+        match self {
+            Self::Key(key) => key,
+            Self::Received(received) => &received.name,
+        }
+    }
 }
 
 impl MemberValues {
@@ -102,15 +172,105 @@ impl MemberValues {
         match self {
             Self::One(value) => std::slice::from_ref(value),
             Self::Many(values) => values,
+            Self::Named(named) => &named.values,
         }
     }
 
+    /// The name each value arrived under, where any differs from the key.
+    fn names(&self) -> Option<&[ReceivedName]> {
+        match self {
+            Self::Named(named) => Some(&named.names),
+            _ => None,
+        }
+    }
+
+    /// Add a value that arrived under the key itself.
     fn push(&mut self, value: String) {
         match self {
             Self::One(first) => *self = Self::Many(vec![std::mem::take(first), value]),
             Self::Many(values) => values.push(value),
+            Self::Named(named) => {
+                // Every name knows the key, and there is at least one.
+                let key = named.names.first().map(|name| name.key.clone());
+                let key = key.unwrap_or_default();
+                named.names.push(ReceivedName::new(&key, key.clone()));
+                named.values.push(value);
+            }
         }
     }
+
+    /// Add a value that arrived under `name`, which is not `key`.
+    fn push_named(&mut self, key: &str, name: String, value: String) {
+        let mut named = match std::mem::replace(self, Self::Many(Vec::new())) {
+            Self::One(first) => NamedValues::keyed(key, vec![first]),
+            Self::Many(values) => NamedValues::keyed(key, values),
+            Self::Named(named) => *named,
+        };
+        named.names.push(ReceivedName::new(key, name));
+        named.values.push(value);
+        *self = Self::Named(Box::new(named));
+    }
+
+    /// One value that arrived under `name`.
+    fn one(key: &str, name: String, value: String) -> Self {
+        if key == name {
+            Self::One(value)
+        } else {
+            Self::Named(Box::new(NamedValues {
+                values: vec![value],
+                names: vec![ReceivedName::new(key, name)],
+            }))
+        }
+    }
+}
+
+impl NamedValues {
+    /// Values that all arrived under their key.
+    fn keyed(key: &str, values: Vec<String>) -> Self {
+        Self {
+            names: vec![ReceivedName::new(key, key.to_owned()); values.len()],
+            values,
+        }
+    }
+}
+
+/// The key a folding collection stores a name under: the name in lower
+/// case, letter by letter. Borrowed when the name is already its own key.
+pub(crate) fn folded_key(name: &str) -> Cow<'_, str> {
+    if name.is_ascii() {
+        return if name.bytes().any(|b| b.is_ascii_uppercase()) {
+            Cow::Owned(name.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(name)
+        };
+    }
+    let folded: String = name
+        .chars()
+        .map(|letter| letter.to_lowercase().next().unwrap_or(letter))
+        .collect();
+    if folded == name {
+        Cow::Borrowed(name)
+    } else {
+        Cow::Owned(folded)
+    }
+}
+
+/// Each value of `key` with the name it arrived under.
+fn named_values<'a>(
+    key: &'a str,
+    values: &'a MemberValues,
+) -> impl Iterator<Item = (MemberName<'a>, &'a str)> {
+    let names = values.names();
+    values
+        .as_slice()
+        .iter()
+        .enumerate()
+        .map(move |(index, value)| {
+            let name = names.map_or(MemberName::Key(key), |names| {
+                MemberName::Received(&names[index])
+            });
+            (name, value.as_str())
+        })
 }
 
 /// The `(key, value)` pairs of the keys an iterator yields, each key with
@@ -164,14 +324,107 @@ impl HashMapCollection {
         Self::default()
     }
 
+    /// A collection that finds a member whatever case its name is written
+    /// in, and keeps the name each value arrived under.
+    ///
+    /// A name is stored under its key, the name in lower case, and every
+    /// lookup folds the key it is given. [`Collection::all`] and
+    /// [`ByteCollection::all_bytes`] list each value under the name it
+    /// arrived with; [`ByteCollection::all_bytes_with_names`] gives the key
+    /// as well.
+    pub fn named() -> Self {
+        Self {
+            named: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether this collection folds its keys ([`named`](Self::named)).
+    pub fn is_named(&self) -> bool {
+        self.named
+    }
+
+    /// The key `name` is stored under.
+    fn key_of<'k>(&self, name: &'k str) -> Cow<'k, str> {
+        if self.named {
+            folded_key(name)
+        } else {
+            Cow::Borrowed(name)
+        }
+    }
+
     /// Add a value to a key.
     pub fn add(&mut self, key: String, value: String) {
+        if self.named {
+            return self.add_folded(key, value);
+        }
+        self.add_keyed(key, value);
+    }
+
+    /// Add a value under the key its name folds to.
+    #[cold]
+    #[inline(never)]
+    fn add_folded(&mut self, name: String, value: String) {
+        match folded_key(&name) {
+            Cow::Owned(key) => self.add_named(key, name, value),
+            Cow::Borrowed(_) => self.add_keyed(name, value),
+        }
+    }
+
+    /// Add a value that arrived under its key.
+    #[inline]
+    fn add_keyed(&mut self, key: String, value: String) {
         match self.data.entry(key) {
             indexmap::map::Entry::Vacant(entry) => {
                 entry.insert(MemberValues::One(value));
             }
             indexmap::map::Entry::Occupied(mut entry) => entry.get_mut().push(value),
         }
+    }
+
+    /// Replace the values of the key `name` folds to with one value.
+    #[cold]
+    #[inline(never)]
+    fn set_folded(&mut self, name: String, value: String) {
+        let key = folded_key(&name).into_owned();
+        let values = MemberValues::one(&key, name, value);
+        self.data.insert(key, values);
+    }
+
+    /// Add a value under `key` that arrived under `name`.
+    fn add_named(&mut self, key: String, name: String, value: String) {
+        match self.data.entry(key) {
+            indexmap::map::Entry::Vacant(entry) => {
+                let values = MemberValues::one(entry.key(), name, value);
+                entry.insert(values);
+            }
+            indexmap::map::Entry::Occupied(entry) => {
+                let position = entry.index();
+                if let Some((key, values)) = self.data.get_index_mut(position) {
+                    if *key == name {
+                        values.push(value);
+                    } else {
+                        values.push_named(key, name, value);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Add a value under `key` that arrived under `name`, all given as
+    /// bytes: a header is found by its name in lower case and reported as
+    /// it was received.
+    pub fn add_named_bytes(
+        &mut self,
+        key: impl AsRef<[u8]>,
+        name: impl AsRef<[u8]>,
+        value: impl AsRef<[u8]>,
+    ) {
+        self.add_named(
+            crate::bytes::text(key.as_ref()),
+            crate::bytes::text(name.as_ref()),
+            crate::bytes::text(value.as_ref()),
+        );
     }
 
     /// Add a value to a key, both given as bytes. Bytes that are not UTF-8
@@ -203,7 +456,9 @@ impl HashMapCollection {
 
     /// Every `(key, value)` pair in insertion order, read in place.
     ///
-    /// What [`Collection::all`] returns, without collecting it.
+    /// What [`Collection::all`] returns, without collecting it. A collection
+    /// that folds its keys ([`named`](Self::named)) gives each value under
+    /// its key here, where `all` gives the name it arrived under.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
         Pairs::new(self.data.iter())
     }
@@ -211,6 +466,16 @@ impl HashMapCollection {
     /// The values stored under `key`, in the order they were added. Empty
     /// when the key is absent, where [`Collection::get`] returns `None`.
     pub fn values(&self, key: &str) -> &[String] {
+        if self.named {
+            return self.keyed_values(&folded_key(key));
+        }
+        self.keyed_values(key)
+    }
+
+    /// The values stored under `key` as it is stored: for a collection
+    /// that does not fold its keys, or a key that is folded already.
+    #[inline]
+    pub(crate) fn keyed_values(&self, key: &str) -> &[String] {
         self.data.get(key).map_or(&[], MemberValues::as_slice)
     }
 
@@ -243,6 +508,41 @@ impl HashMapCollection {
             .map(|(key, values)| (key.as_str(), values.as_slice()))
     }
 
+    /// Every value with its key and the name it arrived under, in
+    /// insertion order.
+    pub(crate) fn named_entries(&self) -> impl Iterator<Item = (MemberName<'_>, &str)> {
+        self.data
+            .iter()
+            .flat_map(|(key, values)| named_values(key, values))
+    }
+
+    /// As [`named_entries`](Self::named_entries), for the keys `pattern`
+    /// finds.
+    pub(crate) fn named_entries_regex<'a, 'r>(
+        &'a self,
+        pattern: &'r KeyRegex,
+    ) -> impl Iterator<Item = (MemberName<'a>, &'a str)> + 'r
+    where
+        'a: 'r,
+    {
+        self.data
+            .iter()
+            .filter(move |(key, _)| pattern.is_match(key))
+            .flat_map(|(key, values)| named_values(key, values))
+    }
+
+    /// The values under the key `name` folds to, each with the name it
+    /// arrived under.
+    pub(crate) fn named_values<'a>(
+        &'a self,
+        name: &str,
+    ) -> impl Iterator<Item = (MemberName<'a>, &'a str)> {
+        self.data
+            .get_key_value(&*self.key_of(name))
+            .into_iter()
+            .flat_map(|(key, values)| named_values(key, values))
+    }
+
     /// How many keys are stored.
     pub(crate) fn keys(&self) -> usize {
         self.data.len()
@@ -265,9 +565,8 @@ impl HashMapCollection {
     /// The first value of a key as a number, or 0 when it is missing or not
     /// numeric.
     fn numeric(&self, key: &str) -> i64 {
-        self.data
-            .get(key)
-            .and_then(|v| v.as_slice().first())
+        self.values(key)
+            .first()
             .and_then(|s| s.parse().ok())
             .unwrap_or(0)
     }
@@ -275,16 +574,28 @@ impl HashMapCollection {
 
 impl Collection for HashMapCollection {
     fn all(&self) -> Vec<(&str, &str)> {
+        if self.named {
+            return self
+                .named_entries()
+                .map(|(name, value)| (name.name(), value))
+                .collect();
+        }
         self.iter().collect()
     }
 
     fn get(&self, key: &str) -> Option<Vec<&str>> {
         self.data
-            .get(key)
+            .get(&*self.key_of(key))
             .map(|vs| vs.as_slice().iter().map(|s| s.as_str()).collect())
     }
 
     fn get_regex(&self, pattern: &KeyRegex) -> Vec<(&str, &str)> {
+        if self.named {
+            return self
+                .named_entries_regex(pattern)
+                .map(|(name, value)| (name.name(), value))
+                .collect();
+        }
         self.iter_regex(pattern).collect()
     }
 
@@ -293,21 +604,40 @@ impl Collection for HashMapCollection {
     }
 
     fn count_key(&self, key: &str) -> usize {
-        self.data.get(key).map(|v| v.as_slice().len()).unwrap_or(0)
+        self.data
+            .get(&*self.key_of(key))
+            .map(|v| v.as_slice().len())
+            .unwrap_or(0)
     }
 }
 
-impl ByteCollection for HashMapCollection {}
+impl ByteCollection for HashMapCollection {
+    fn all_bytes_with_names(&self) -> Vec<NamedBytes<'_>> {
+        use crate::bytes::request_bytes;
+        self.named_entries()
+            .map(|(name, value)| {
+                (
+                    request_bytes(name.key()),
+                    request_bytes(name.name()),
+                    request_bytes(value),
+                )
+            })
+            .collect()
+    }
+}
 
 impl MutableCollection for HashMapCollection {
     fn set(&mut self, key: String, value: String) {
+        if self.named {
+            return self.set_folded(key, value);
+        }
         self.data.insert(key, MemberValues::One(value));
     }
 
     fn delete(&mut self, key: &str) {
         // `shift_remove`, not `swap_remove`: the latter moves the last key
         // into the gap and so reorders what is left.
-        self.data.shift_remove(key);
+        self.data.shift_remove(&*self.key_of(key));
     }
 
     fn increment(&mut self, key: &str, amount: i64) {
