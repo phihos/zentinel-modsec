@@ -15,6 +15,9 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   including its collection prefix.
 - Rules in the same phase reuse the buffer holding their matching values
   while preserving the order of match actions.
+- When only some targets of a rule can be present, rule evaluation also
+  skips the individual targets whose request collection or named header is
+  absent.
 
 ## [0.14.0] - 2026-11-28
 
