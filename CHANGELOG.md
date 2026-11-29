@@ -13,6 +13,8 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 
 - Match reporting allocates the complete collection member name once,
   including its collection prefix.
+- Rules in the same phase reuse the buffer holding their matching values
+  while preserving the order of match actions.
 
 ## [0.14.0] - 2026-11-28
 
