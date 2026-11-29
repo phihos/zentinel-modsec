@@ -17,7 +17,7 @@ pub use detection::{DetectSqliOperator, DetectXssOperator, DetectXssWholeNamespa
 pub use national_id::ValidateNidOperator;
 pub use network::IpMatchOperator;
 pub use pattern::{PmOperator, RxOperator};
-pub use traits::{Operator, OperatorResult};
+pub use traits::{ByteOperatorResult, Operator, OperatorResult};
 pub use validation::{ValidateUrlEncodingOperator, ValidateUtf8EncodingOperator};
 
 use crate::error::Result;

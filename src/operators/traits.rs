@@ -40,10 +40,87 @@ impl OperatorResult {
     }
 }
 
+/// An operator result with its matched portion and captures as bytes.
+///
+/// An operator works on text in which a byte that is not UTF-8 is a stand-in
+/// character; this is its result with each stand-in read back as its byte.
+#[derive(Debug, Clone, Default)]
+pub struct ByteOperatorResult {
+    /// Whether the operator matched.
+    pub matched: bool,
+    /// The captured groups, as the bytes of the value.
+    pub captures: Vec<Vec<u8>>,
+    /// The matched portion, when the operator supplies one.
+    pub matched_value: Option<Vec<u8>>,
+}
+
+impl ByteOperatorResult {
+    /// A positive match with its matched portion.
+    pub fn matched(value: impl Into<Vec<u8>>) -> Self {
+        Self {
+            matched: true,
+            captures: Vec::new(),
+            matched_value: Some(value.into()),
+        }
+    }
+
+    /// A negative match.
+    pub fn no_match() -> Self {
+        Self::default()
+    }
+
+    /// The result as the text interface gives it: a byte that is not UTF-8
+    /// as its stand-in character.
+    pub fn into_text(self) -> OperatorResult {
+        OperatorResult {
+            matched: self.matched,
+            captures: self
+                .captures
+                .into_iter()
+                .map(crate::bytes::text_from_vec)
+                .collect(),
+            matched_value: self.matched_value.map(crate::bytes::text_from_vec),
+        }
+    }
+}
+
+impl From<OperatorResult> for ByteOperatorResult {
+    fn from(value: OperatorResult) -> Self {
+        let bytes = |text: String| crate::bytes::request_bytes(&text).into_owned();
+        Self {
+            matched: value.matched,
+            captures: value.captures.into_iter().map(bytes).collect(),
+            matched_value: value.matched_value.map(bytes),
+        }
+    }
+}
+
 /// Trait for all operators.
 pub trait Operator: Send + Sync {
     /// Execute the operator against a value.
     fn execute(&self, value: &str) -> OperatorResult;
+
+    /// Execute against the bytes of a value.
+    ///
+    /// The one implementation of an operator is [`execute`](Self::execute),
+    /// on text in which a byte that is not UTF-8 is a stand-in character.
+    /// This converts the bytes to that text, runs it, and converts the
+    /// matched portion and captures back, so an operator written against
+    /// the text method inspects binary input unchanged.
+    fn execute_bytes(&self, value: &[u8]) -> crate::Result<ByteOperatorResult> {
+        Ok(self.execute(&crate::bytes::text_cow(value)).into())
+    }
+
+    /// Execute against the bytes of a value within a rule that may not
+    /// capture. The decision and the matched portion are those of
+    /// [`execute_bytes`](Self::execute_bytes).
+    fn execute_rule_bytes(
+        &self,
+        value: &[u8],
+        _capture: bool,
+    ) -> crate::Result<ByteOperatorResult> {
+        self.execute_bytes(value)
+    }
 
     /// Execute within a rule. A positive result in a negated rule is
     /// discarded, so operators can omit its match text and capture groups.

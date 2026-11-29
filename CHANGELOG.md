@@ -131,6 +131,7 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   read as a form, `REQUEST_BODY` and `REQUEST_BODY_LENGTH` hold the body only
   after `URLENCODED` or `RAW`, and `ctl:forceRequestBodyVariable=On` selects
   `URLENCODED` for a body without a processor.
+- `Operator::execute_bytes` and `execute_rule_bytes` run an operator on the bytes of a value and return a `ByteOperatorResult` whose matched portion and captures are bytes. They are conversions around the text method: the bytes become text in which a byte that is not UTF-8 is its stand-in character, the operator runs once, and the result is read back as bytes. An operator written against the text method therefore inspects binary input unchanged.
 
 ### Performance
 
