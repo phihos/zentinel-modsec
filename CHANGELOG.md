@@ -141,6 +141,10 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 - `ValidateByteRangeOperator::try_new` rejects an entry that is not a decimal
   byte or two of them separated by `-`; rule loading keeps the lenient `new`,
   which skips it.
+- `libinjection::detect_sqli_bytes`, `detect_xss_bytes`, `is_xss_bytes` and
+  `is_xss_bytes_with_whole_namespace_names` take the bytes of a value, so a
+  payload behind an embedded NUL or a byte that is not UTF-8 is inspected as
+  it arrived. The text entry points call them.
 
 ### Performance
 

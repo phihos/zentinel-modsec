@@ -53,7 +53,14 @@ pub(super) const TYPE_ATTR_INDIRECT: Attribute = 4;
 /// Check if the input contains XSS (`libinjection_xss`).
 #[inline]
 pub fn is_xss(input: &str) -> bool {
-    libinjection_xss(input.as_bytes(), false) != LIBINJECTION_RESULT_FALSE
+    is_xss_bytes(input.as_bytes())
+}
+
+/// As [`is_xss`], on the original bytes of a value, embedded NULs and bytes
+/// that are not UTF-8 included. libinjection reads bytes.
+#[inline]
+pub fn is_xss_bytes(input: &[u8]) -> bool {
+    libinjection_xss(input, false) != LIBINJECTION_RESULT_FALSE
 }
 
 /// As [`is_xss`], but an attribute is a namespace vector only when its whole
@@ -62,13 +69,24 @@ pub fn is_xss(input: &str) -> bool {
 /// [`is_xss`] and not to this.
 #[inline]
 pub fn is_xss_with_whole_namespace_names(input: &str) -> bool {
-    libinjection_xss(input.as_bytes(), true) != LIBINJECTION_RESULT_FALSE
+    is_xss_bytes_with_whole_namespace_names(input.as_bytes())
+}
+
+/// As [`is_xss_with_whole_namespace_names`], on the original bytes.
+#[inline]
+pub fn is_xss_bytes_with_whole_namespace_names(input: &[u8]) -> bool {
+    libinjection_xss(input, true) != LIBINJECTION_RESULT_FALSE
 }
 
 /// Detect XSS in input (`libinjection_xss`). libinjection reports no
 /// fingerprint for XSS, so a detection carries none.
 pub fn detect_xss(input: &str) -> DetectionResult {
-    if is_xss(input) {
+    detect_xss_bytes(input.as_bytes())
+}
+
+/// As [`detect_xss`], on the original bytes of a value.
+pub fn detect_xss_bytes(input: &[u8]) -> DetectionResult {
+    if is_xss_bytes(input) {
         DetectionResult {
             is_injection: true,
             fingerprint: None,
