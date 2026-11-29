@@ -1383,9 +1383,13 @@ impl Transaction {
         let schema_body = (rule.operator_spec.name == OperatorName::ValidateSchema)
             .then(|| self.request.json_body())
             .flatten();
+        // The operator of a rule whose operand has no macro is the one
+        // compiled with the rule.
+        let compiled_operator: Option<&dyn Operator> =
+            (!expands_operand).then(|| rule.operator.as_ref());
         let mut test = |name: TargetName<'_, '_>, value: &str| {
-            let operator: &dyn Operator = if !expands_operand {
-                rule.operator.as_ref()
+            let operator: &dyn Operator = if let Some(operator) = compiled_operator {
+                operator
             } else if let Some(key) = plan.and_then(|p| p.within_tx_key.as_deref()) {
                 within_words.get_or_insert_with(|| {
                     let words = self.tx.values(key).first().map_or("", String::as_str);
