@@ -19,3 +19,4 @@ pub use request::RequestData;
 pub use resolver::{ResolvedName, ResolvedValue, VariableResolver};
 pub use response::ResponseData;
 pub use tx::TxCollection;
+pub(crate) use tx::CAPTURE_KEYS;
