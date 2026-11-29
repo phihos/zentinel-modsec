@@ -8,6 +8,13 @@
 //! fails the corpus the way the reference fails it agrees; one that passes
 //! where the reference does not, does not.
 //!
+//! The ruleset is loaded as the reference loads it: the recommended phase 1
+//! rules that select the XML and JSON body processors, the rule engine and
+//! request body access on, `crs-setup.conf`, the corpus's own setup rule and
+//! the CRS rules. `CompileOptions::CORAZA` is the one thing selected on top;
+//! the Content-Type selects the JSON and XML processors too, as it does by
+//! default.
+//!
 //! The fixture names the CRS commit it was recorded on (30cb436, the commit
 //! `crs_conformance` runs on too), and holds one section per YAML file below
 //! `tests/regression/tests`: `test_id.stage`, a tab, and the outcome.
@@ -25,6 +32,19 @@ use zentinel_modsec::ModSecurity;
 
 /// Stages whose outcome is the pinned one — exactly, so that a gain is
 /// acknowledged in the commit that causes it and a loss cannot pass.
+///
+/// 4093: the corpus as `CompileOptions::CORAZA` first ran it.
+/// 5182: `REQBODY_PROCESSOR` is empty, not absent, while no processor is
+/// selected, so CRS 901340 asks for the body of a request without a
+/// Content-Type (1089 stages).
+/// 5185: the byte regex keeps a repeated repetition, `(?:\d+)?` (920200, 3
+/// stages).
+/// 5186: a JSON array has its length as an argument (934210, 1 stage).
+///
+/// The one stage left is `920540.yaml#5.1`. The reference was recorded with
+/// every rule in its declared phase. With `multiphase`, 920540 reads
+/// `ARGS_GET` in phase 1, before the phase 2 rule that removes it for a JSON
+/// body runs, and the reference answers the same when it evaluates that way.
 const MATCHING: usize = 5186;
 
 // --- corpus schema (only the fields this harness uses) ---------------------

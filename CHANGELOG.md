@@ -168,6 +168,8 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   matching; `CompileOptions::no_regex_multiline` is gone, as it would select
   the default. An operand that holds a macro is compiled per evaluation,
   without the flag.
+  `URLENCODED` for a body without a processor. `REQBODY_PROCESSOR` is empty,
+  not absent, while no processor is selected, so that CRS 901340 matches.
 - `SecRule::explicit_actions` holds the actions a rule declares itself, beside the list merged with `SecDefaultAction`. With `CompileOptions::coraza_rule_semantics`, a link of a chain that a `SecRuleUpdateActionById` created may inherit a disruptive action but not declare one, as in Coraza.
 - `UpdateActionById::actions` parses the action list of a `SecRuleUpdateActionById` directive, as the compiler reads it with Coraza rule semantics.
 - `CompiledRuleset::diagnostics` lists what a configuration uses that the engine accepts and does not honour, as `LoadDiagnostic` values: the feature (`action`, `ctl`, `directive`, `macro`, `operator`, `transformation`, `variable`, `variable-regex`), its name, the reason, and the IDs of the rules that use it, a chain link under the ID of its chain. It covers what the compiler warns about at load and what it accepted silently: placeholder operators and transformations, actions that are not executed, unknown directives, macros on collections that are not resolved, and every target that is not implemented. Nothing more is logged.
@@ -176,6 +178,7 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 - `CompileOptions::caseless_member_keys` finds an argument or a cookie whatever case a rule names it in and reports it under the name it was received with, as Coraza does, and names a count the way Coraza names it (`REQUEST_COOKIES:theme` for `&REQUEST_COOKIES:THEME`). `CompileOptions::CORAZA` selects both options.
 - With `CompileOptions::coraza_rule_semantics`, a macro of a collection named alone (`%{ARGS}`) is its member with the empty key, and a member of a collection of names (`%{ARGS_NAMES.id}`) is the value of that member.
 - `VariableName::seclang_name` gives the name a rule writes a variable with.
+- With `CompileOptions::coraza_body_variables` a JSON array that is not empty has its length as an argument under its own path (`json.tags` = 2 after `json.tags.0` and `json.tags.1`), and a JSON body that is one scalar is read as an array of it, as in Coraza.
 - `CompileOptions::chain_scoped_matched_vars` scopes `MATCHED_VARS` and `MATCHED_VARS_NAMES` to the logical rule, as in Coraza: a link of a chain reads the matches of every link before it, and a rule or a chain begins with none. `CompileOptions::CORAZA` selects it.
 - `CompileOptions::multi_match_every_stage` has a `multiMatch` rule match at every stage of its transformations the operator matches, as in Coraza, where the first such stage is otherwise the one match of a value: `capture` and `setvar` run for each, and `MATCHED_VARS` holds each. `CompileOptions::CORAZA` selects it.
 
