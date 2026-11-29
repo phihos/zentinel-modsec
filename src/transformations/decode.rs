@@ -394,6 +394,18 @@ mod tests {
     }
 
     #[test]
+    fn url_decode_reads_a_plus_as_a_space() {
+        let t = UrlDecode;
+        assert_eq!(t.transform("a+b%2Bc"), "a b+c");
+        assert_eq!(t.transform("%4+%+5%"), "%4 % 5%");
+        assert!(matches!(t.transform("a%zzb"), Cow::Borrowed(_)));
+        assert!(!t.leaves_unchanged("a+b"));
+        // What does not decode to UTF-8 is kept as the byte it is.
+        assert_eq!(t.transform("%FF+"), "\u{f7ff} ");
+        assert_eq!(t.transform_bytes(b"%FF+").unwrap().as_ref(), b"\xff ");
+    }
+
+    #[test]
     fn url_decode_uni_folds_fullwidth_ascii_escapes() {
         let t = UrlDecodeUni;
         for ascii in b'!'..=b'~' {
