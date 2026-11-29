@@ -35,6 +35,7 @@ struct TargetSources {
 /// The plan of one rule.
 pub(super) struct RulePlan {
     possible_sources: u64,
+    pub(super) within_tx_key: Option<Box<str>>,
     targets: Vec<TargetPlan>,
     /// The presence and width tests available for each target, in rule order.
     sources: Vec<TargetSources>,
@@ -166,6 +167,12 @@ impl RulePlan {
             })
             .collect();
         Self {
+            within_tx_key: if rule.operator_spec.name == OperatorName::Within {
+                super::operand_macro::tx_key(&rule.operator_spec.argument)
+                    .map(|key| key.to_ascii_lowercase().into_boxed_str())
+            } else {
+                None
+            },
             possible_sources: if sources.is_empty() {
                 ALWAYS
             } else {

@@ -18,6 +18,8 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 - When only some targets of a rule can be present, rule evaluation also
   skips the individual targets whose request collection or named header is
   absent.
+- A rule with a single TX macro as its `@within` operand can borrow the list
+  entries from the transaction while evaluating its targets.
 
 ## [0.14.0] - 2026-11-28
 
