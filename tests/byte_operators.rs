@@ -28,6 +28,27 @@ fn byte_comparisons_use_original_bytes() {
         ),
         (OperatorName::UnconditionalMatch, "", &b"\xff"[..], true),
         (OperatorName::NoMatch, "", &b"\xff"[..], false),
+        (OperatorName::ValidateUtf8Encoding, "", &b"\xff"[..], true),
+        (OperatorName::ValidateUtf8Encoding, "", &b"valid"[..], false),
+        (OperatorName::ValidateUrlEncoding, "", &b"\xff%0X"[..], true),
+        (
+            OperatorName::ValidateUrlEncoding,
+            "",
+            &b"\xff%FF"[..],
+            false,
+        ),
+        (
+            OperatorName::ValidateByteRange,
+            "0-255",
+            &b"\xff\0"[..],
+            false,
+        ),
+        (
+            OperatorName::ValidateByteRange,
+            "1-127",
+            &b"a\xff"[..],
+            true,
+        ),
     ] {
         let op = create_operator(operator, argument).unwrap();
         assert_eq!(

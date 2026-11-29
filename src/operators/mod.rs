@@ -146,29 +146,44 @@ impl Operator for UnconditionalMatchOperator {
 
 /// Validates that all bytes are within specified ranges.
 pub struct ValidateByteRangeOperator {
-    #[allow(dead_code)]
     ranges: Vec<(u8, u8)>,
 }
 
 impl ValidateByteRangeOperator {
-    /// Create a new byte range validator.
+    /// Create a new byte range validator. An entry that is not a byte or a
+    /// range of bytes is skipped.
     pub fn new(spec: &str) -> Self {
         // Parse ranges like "9,10,13,32-126"
-        let mut ranges = Vec::new();
-        for part in spec.split(',') {
-            let part = part.trim();
-            if part.contains('-') {
-                let parts: Vec<&str> = part.split('-').collect();
-                if parts.len() == 2 {
-                    if let (Ok(start), Ok(end)) = (parts[0].parse(), parts[1].parse()) {
-                        ranges.push((start, end));
-                    }
-                }
-            } else if let Ok(byte) = part.parse() {
-                ranges.push((byte, byte));
-            }
+        Self {
+            ranges: spec.split(',').filter_map(Self::parse_entry).collect(),
         }
-        Self { ranges }
+    }
+
+    /// Create a byte range validator, rejecting an entry that is not a
+    /// decimal byte or two of them separated by `-`.
+    pub fn try_new(spec: &str) -> Result<Self> {
+        let ranges = spec
+            .split(',')
+            .filter(|_| !spec.is_empty())
+            .map(|part| {
+                Self::parse_entry(part).ok_or_else(|| crate::Error::Config {
+                    message: format!(
+                        "invalid @validateByteRange entry '{}' in '{spec}': \
+                         expected a decimal byte or two bytes separated by '-'",
+                        part.trim()
+                    ),
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok(Self { ranges })
+    }
+
+    fn parse_entry(part: &str) -> Option<(u8, u8)> {
+        let part = part.trim();
+        match part.split_once('-') {
+            Some((start, end)) => Some((start.parse().ok()?, end.parse().ok()?)),
+            None => part.parse().ok().map(|byte| (byte, byte)),
+        }
     }
 }
 

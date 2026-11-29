@@ -138,6 +138,9 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   operator, the stand-in character such a byte is in a value.
   `execute_rule_bytes` of `@rx` and `@pm` leaves the groups out for a rule
   without `capture`.
+- `ValidateByteRangeOperator::try_new` rejects an entry that is not a decimal
+  byte or two of them separated by `-`; rule loading keeps the lenient `new`,
+  which skips it.
 
 ### Performance
 
