@@ -1088,7 +1088,7 @@ impl Transaction {
                 // A text without a macro is the rule's own and is not copied.
                 let expand = |text: &Option<String>| {
                     text.as_ref()
-                        .filter(|text| text.contains("%{"))
+                        .filter(|text| operand_macro::macro_start(text).is_some())
                         .map(|text| self.expand_operator_macros(text).into_owned())
                 };
                 let mut texts = (logs || disruptive)
@@ -1666,7 +1666,7 @@ impl Transaction {
         // The variable name may carry a macro too (CRS 920450:
         // `tx.header_name_920450_%{tx.0}`, one variable per request header);
         // without expanding it every header would overwrite one variable.
-        let name = if op.name.contains("%{") {
+        let name = if operand_macro::macro_start(&op.name).is_some() {
             Cow::Owned(self.expand_operator_macros(&op.name).into_owned())
         } else {
             Cow::Borrowed(op.name.as_str())

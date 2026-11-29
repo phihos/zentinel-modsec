@@ -19,6 +19,7 @@ use super::Transaction;
 use crate::actions::DisruptiveOutcome;
 use crate::engine::control::AuditEngineMode;
 use crate::engine::intervention::{Intervention, RuleMessage};
+use crate::engine::operand_macro;
 use crate::engine::phase::Phase;
 use crate::engine::ruleset::{CompiledRule, CompiledRuleset};
 use std::sync::OnceLock;
@@ -372,7 +373,7 @@ impl Transaction {
     fn message_record(&self, at: RuleAt, rule: &CompiledRule) -> MessageRecord {
         let expand = |text: &Option<String>| {
             text.as_ref()
-                .filter(|text| text.contains("%{"))
+                .filter(|text| operand_macro::macro_start(text).is_some())
                 .map(|text| self.expand_operator_macros(text).into_owned())
         };
         MessageRecord {

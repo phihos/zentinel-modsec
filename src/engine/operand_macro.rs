@@ -75,6 +75,24 @@ fn resolved(name: &str) -> bool {
         .is_some_and(|v| v.is_implemented())
 }
 
+/// Where the first `%{` of `text` starts.
+///
+/// Every match expands its message, its data and its `setvar`s, most of
+/// them short and with one macro or none: a search for the `%` costs less
+/// there than setting up a substring search does.
+pub(super) fn macro_start(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut from = 0;
+    while let Some(found) = memchr::memchr(b'%', &bytes[from..]) {
+        let at = from + found;
+        if bytes.get(at + 1) == Some(&b'{') {
+            return Some(at);
+        }
+        from = at + 1;
+    }
+    None
+}
+
 /// Replace every macro in `arg` with what `resolve` returns for it. A macro
 /// the engine does not resolve becomes an empty string.
 ///
@@ -89,7 +107,7 @@ pub(super) fn expand<'a>(
     let mut rest = arg;
     let mut copied = 0;
     let mut expanded = String::new();
-    while let Some(start) = rest.find("%{") {
+    while let Some(start) = macro_start(rest) {
         let body = &rest[start + 2..];
         let Some(end) = body.find('}') else { break };
         if end == 0 {
@@ -157,6 +175,24 @@ pub(super) fn unresolved(text: &str) -> impl Iterator<Item = &str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_macro_starts_where_its_percent_sign_and_brace_are_found() {
+        for text in [
+            "",
+            "%",
+            "{",
+            "%{",
+            "x%{tx.a}",
+            "100% of %{tx.a} and %{tx.b}",
+            "%%{tx.a}",
+            "%}{%",
+            "a long text without any macro in it at all, as most messages are",
+            "caf\u{e9} %\u{e9}{ %{x}",
+        ] {
+            assert_eq!(macro_start(text), text.find("%{"), "{text:?}");
+        }
+    }
     use regex::Captures;
 
     fn resolve(operand: OperandMacro) -> String {
