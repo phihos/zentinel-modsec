@@ -65,6 +65,7 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   `redirect` always answered 302 and `drop` 444, which `drop` still answers
   without a status. `ActionResult::status` carries the named status.
 - Skip impossible phrase searches on short ASCII targets and recognize dotted argument names when ruling out phrase and regex matches.
+- `t:urlDecodeUni` copies only the `%u` of an invalid or truncated `%uXXXX` escape and goes on decoding at the character after it, as v3 does. It copied up to four characters after the `%u` as they were, so a `+` or a valid escape among them stayed encoded.
 
 ## [0.14.0] - 2026-11-28
 

@@ -55,10 +55,13 @@ fn url_decode(input: &str, unicode: bool) -> Option<String> {
                 let mut buf = [0u8; 4];
                 out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
                 changed = true;
+                i += 2 + digits.len();
             } else {
-                out.extend_from_slice(&b[i..i + 2 + digits.len()]);
+                // Invalid or truncated: v3 copies the `%u` and goes on
+                // decoding at the character after it
+                out.extend_from_slice(&b[i..i + 2]);
+                i += 2;
             }
-            i += 2 + digits.len();
             continue;
         }
         match (
