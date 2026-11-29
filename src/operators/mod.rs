@@ -18,6 +18,7 @@ pub use comparison::{EqOperator, GeOperator, GtOperator, LeOperator, LtOperator}
 pub use detection::{DetectSqliOperator, DetectXssOperator, DetectXssWholeNamespaceNamesOperator};
 pub use national_id::ValidateNidOperator;
 pub use network::IpMatchOperator;
+pub(crate) use pattern::literal_braces;
 pub use pattern::{PmOperator, RxOperator};
 pub use traits::{ByteOperatorResult, Operator, OperatorResult};
 pub use validation::{ValidateUrlEncodingOperator, ValidateUtf8EncodingOperator};
@@ -43,14 +44,16 @@ pub fn create_operator(name: OperatorName, argument: &str) -> Result<Arc<dyn Ope
 
 /// Create a compiled operator from a specification.
 pub fn compile_operator(spec: &OperatorSpec) -> Result<Arc<dyn Operator>> {
-    compile_with_dataset(spec, None)
+    compile_with_dataset(spec, None, false)
 }
 
 /// Create a compiled operator, giving a dataset operator the records
-/// declared under the name in its argument.
+/// declared under the name in its argument, and compiling `@rx` with
+/// MULTILINE when `regex_multi_line` is set.
 pub(crate) fn compile_with_dataset(
     spec: &OperatorSpec,
     dataset: Option<&[String]>,
+    regex_multi_line: bool,
 ) -> Result<Arc<dyn Operator>> {
     let name = &spec.name;
     let argument = &spec.argument;
@@ -69,7 +72,10 @@ pub(crate) fn compile_with_dataset(
                 Ok(Arc::new(IpMatchOperator::from_dataset(records)))
             }
         }
-        OperatorName::Rx => Ok(Arc::new(RxOperator::new(argument)?)),
+        OperatorName::Rx => Ok(Arc::new(RxOperator::with_multi_line(
+            argument,
+            regex_multi_line,
+        )?)),
         OperatorName::Pm | OperatorName::Pmf => Ok(Arc::new(PmOperator::new(argument)?)),
         OperatorName::PmFromFile => Ok(Arc::new(PmOperator::from_file(argument)?)),
         OperatorName::Contains => Ok(Arc::new(ContainsOperator::new(argument))),

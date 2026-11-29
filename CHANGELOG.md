@@ -151,6 +151,16 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   its stand-in character, the transformation runs once, and the result is
   read back as bytes, so a decoder hands on the bytes it decoded (`%FF`,
   `\xff`, a base64 payload).
+- `CompileOptions::regex_dotall_multiline` compiles `@rx` patterns with `m`
+  on top of the `s` every pattern has, as libmodsecurity's DOTALL and
+  MULTILINE do: `^` and `$` also match at the line feeds within a value.
+  `literal_regex_arguments` reads an `@rx` operand as Coraza does, without
+  expanding `%{...}` and with a `{` that opens no counted repetition as a
+  literal brace. `CompileOptions::CORAZA` selects the second and keeps the
+  default flags, which are those of a Coraza built without multiline
+  matching; `CompileOptions::no_regex_multiline` is gone, as it would select
+  the default. An operand that holds a macro is compiled per evaluation,
+  without the flag.
 
 ### Performance
 

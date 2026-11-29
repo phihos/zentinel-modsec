@@ -6,8 +6,8 @@ use crate::actions::{
 use crate::error::{Error, Result};
 use crate::operators::schema::SchemaOperator;
 use crate::operators::{
-    compile_operator, compile_with_dataset, DetectXssWholeNamespaceNamesOperator, NoMatchOperator,
-    Operator,
+    compile_operator, compile_with_dataset, literal_braces, DetectXssWholeNamespaceNamesOperator,
+    NoMatchOperator, Operator,
 };
 use crate::parser::{
     Action, DataAction, Directive, FlowAction, MetadataAction, OperatorName, OperatorSpec, Parser,
@@ -221,10 +221,17 @@ pub struct CompiledRuleset {
 pub struct CompileOptions {
     /// Evaluate a rule's targets in the first phase their source is available.
     pub multiphase: bool,
-    /// Anchor `^` and `$` in text regexes to the whole value unless the
-    /// pattern enables `m`.
-    pub no_regex_multiline: bool,
-    /// Treat macro-like text in a regex operand as part of the regex.
+    /// Compile `@rx` patterns with MULTILINE as well, as libmodsecurity's
+    /// PCRE flags and a default Coraza build do: `^` and `$` also match at
+    /// the line feeds within a value (`m`). `.` matches a line feed either
+    /// way (`s`). A pattern can still switch each off (`(?-m)`, `(?-s)`).
+    /// Without this option `^` and `$` anchor to the whole value unless the
+    /// pattern enables `m`, which is also what a Coraza built without
+    /// multiline matching does.
+    pub regex_dotall_multiline: bool,
+    /// Treat macro-like text in an `@rx` operand as part of the regex, as
+    /// Coraza does: `%{tx.x}` is not expanded, and a `{` that does not open
+    /// a counted repetition is a literal brace.
     pub literal_regex_arguments: bool,
     /// Validate rule defaults and expose normalized request URIs as Coraza
     /// does, apply `SecRuleUpdateActionById`, let a `SecRuleRemoveBy*` remove
@@ -280,10 +287,12 @@ pub struct CompileOptions {
 }
 
 impl CompileOptions {
-    /// Every Coraza behavior this engine can select.
+    /// Every Coraza behavior this engine can select. `@rx` patterns keep
+    /// the default flags, `s` without `m`: those of a Coraza built without
+    /// multiline matching.
     pub const CORAZA: Self = Self {
         multiphase: true,
-        no_regex_multiline: true,
+        regex_dotall_multiline: false,
         literal_regex_arguments: true,
         coraza_rule_semantics: true,
         json_schema_only: true,
@@ -429,13 +438,16 @@ impl CompiledRuleset {
                     let operator_spec = rule.operator.clone();
                     let operand_unresolvable =
                         note_unresolvable_operand(&rule.operator, &mut unresolvable_operands);
+                    let literal_regex =
+                        options.literal_regex_arguments && rule.operator.name == OperatorName::Rx;
+                    let operand_has_macro = !literal_regex && operand_has_macro(&rule.operator);
                     let (operator, operator_negated) = if operand_unresolvable {
                         // Negation is kept: before numeric operators read an
                         // empty argument as 0 this operand was never compared,
                         // so `!@gt %{env.x}` matched, and it still does.
                         let never: Arc<dyn Operator> = Arc::new(NoMatchOperator);
                         (never, rule.operator.negated)
-                    } else if operand_has_macro(&rule.operator) {
+                    } else if operand_has_macro {
                         // The argument is expanded and compiled again for
                         // every evaluation, so what it compiles to here is
                         // never used. As written (`@rx %{tx.x}`) it is often
@@ -473,7 +485,7 @@ impl CompiledRuleset {
                         operator,
                         operator_negated,
                         operand_unresolvable,
-                        operand_has_macro: operand_has_macro(&operator_spec),
+                        operand_has_macro,
                         operator_spec,
                         transformations,
                         tags: extract_tags(&rule.actions),
@@ -1141,7 +1153,19 @@ fn compile_operator_reporting(
         .uses_dataset()
         .then(|| datasets.get(&spec.argument).map(Vec::as_slice))
         .flatten();
-    match compile_with_dataset(spec, dataset) {
+    let compiled = if spec.name == OperatorName::Rx && options.literal_regex_arguments {
+        compile_with_dataset(
+            &OperatorSpec {
+                argument: literal_braces(&spec.argument).into_owned(),
+                ..spec.clone()
+            },
+            dataset,
+            options.regex_dotall_multiline,
+        )
+    } else {
+        compile_with_dataset(spec, dataset, options.regex_dotall_multiline)
+    };
+    match compiled {
         Ok(operator) => Ok((operator, spec.negated)),
         Err(e) if spec.name == OperatorName::Rx => {
             tracing::error!(

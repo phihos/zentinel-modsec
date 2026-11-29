@@ -36,6 +36,9 @@ pub struct RxOperator {
     compiled: OnceCell<Option<Regex>>,
     /// Whether the pattern needs Unicode mode (see [`parse`]).
     unicode: bool,
+    /// Whether `^` and `$` also match at the line feeds within a value
+    /// (`m`), unless the pattern says otherwise.
+    multi_line: bool,
     /// What the pattern says every match needs, checked before the regex
     /// runs. A value it rules out never reaches the regex, so a pattern that
     /// cannot be built is reported at the first value that does.
@@ -51,6 +54,12 @@ impl RxOperator {
     /// a rule that can never match.
     #[inline]
     pub fn new(pattern: &str) -> Result<Self> {
+        Self::with_multi_line(pattern, false)
+    }
+
+    /// As [`new`](Self::new), compiled with MULTILINE as well when
+    /// `multi_line` is set. A pattern can still switch it off (`(?-m)`).
+    pub(crate) fn with_multi_line(pattern: &str, multi_line: bool) -> Result<Self> {
         if pattern.is_empty() {
             return Err(Error::RegexCompile {
                 pattern: pattern.to_string(),
@@ -58,7 +67,7 @@ impl RxOperator {
             });
         }
 
-        let (hir, unicode) = parse(pattern).map_err(|e| Error::RegexCompile {
+        let (hir, unicode) = parse(pattern, multi_line).map_err(|e| Error::RegexCompile {
             pattern: pattern.to_string(),
             source: regex::Error::Syntax(e),
         })?;
@@ -67,6 +76,7 @@ impl RxOperator {
             pattern_str: pattern.to_string(),
             compiled: OnceCell::new(),
             unicode,
+            multi_line,
             requirements: MatchRequirements::of(&hir),
         })
     }
@@ -80,17 +90,19 @@ impl RxOperator {
     #[inline]
     fn get_regex(&self) -> Option<&Regex> {
         self.compiled
-            .get_or_init(|| match compile(&self.pattern_str, self.unicode) {
-                Ok(regex) => Some(regex),
-                Err(e) => {
-                    tracing::error!(
-                        pattern = %self.pattern_str,
-                        error = %e,
-                        "regex could not be compiled at first use; this rule can never match"
-                    );
-                    None
-                }
-            })
+            .get_or_init(
+                || match compile(&self.pattern_str, self.unicode, self.multi_line) {
+                    Ok(regex) => Some(regex),
+                    Err(e) => {
+                        tracing::error!(
+                            pattern = %self.pattern_str,
+                            error = %e,
+                            "regex could not be compiled at first use; this rule can never match"
+                        );
+                        None
+                    }
+                },
+            )
             .as_ref()
     }
 }
@@ -99,12 +111,16 @@ impl RxOperator {
 /// `false`; or, for a pattern only Unicode mode can express, parsed in that
 /// mode, and `true`. The error is Unicode mode's, as text, when neither
 /// parses.
-fn parse(pattern: &str) -> std::result::Result<(regex_syntax::hir::Hir, bool), String> {
+fn parse(
+    pattern: &str,
+    multi_line: bool,
+) -> std::result::Result<(regex_syntax::hir::Hir, bool), String> {
     let parser = |unicode: bool| {
         regex_syntax::ParserBuilder::new()
             .unicode(unicode)
             .utf8(false)
             .dot_matches_new_line(true)
+            .multi_line(multi_line)
             .build()
     };
     match parser(false).parse(&byte_escapes(pattern)) {
@@ -117,7 +133,11 @@ fn parse(pattern: &str) -> std::result::Result<(regex_syntax::hir::Hir, bool), S
 }
 
 /// The pattern compiled in the mode [`parse`] chose.
-fn compile(pattern: &str, unicode: bool) -> std::result::Result<Regex, regex::Error> {
+fn compile(
+    pattern: &str,
+    unicode: bool,
+    multi_line: bool,
+) -> std::result::Result<Regex, regex::Error> {
     let pattern = if unicode {
         std::borrow::Cow::Borrowed(pattern)
     } else {
@@ -126,7 +146,58 @@ fn compile(pattern: &str, unicode: bool) -> std::result::Result<Regex, regex::Er
     RegexBuilder::new(&pattern)
         .unicode(unicode)
         .dot_matches_new_line(true)
+        .multi_line(multi_line)
         .build()
+}
+
+/// Escape each `{` that does not open a counted repetition, which RE2 reads
+/// as a literal brace and this crate's regex grammar rejects. Escapes,
+/// Unicode classes and hex code points among them, are left as they are.
+pub(crate) fn literal_braces(pattern: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    if !pattern.contains('{') {
+        return Cow::Borrowed(pattern);
+    }
+    let mut output = String::new();
+    let mut start = 0;
+    let mut chars = pattern.char_indices().peekable();
+    while let Some((offset, ch)) = chars.next() {
+        match ch {
+            '\\' => {
+                if let Some((_, 'p' | 'P' | 'x')) = chars.next() {
+                    chars.next_if(|&(_, next)| next == '{');
+                }
+            }
+            '{' if !starts_counted_repeat(&pattern[offset + 1..]) => {
+                output.push_str(&pattern[start..offset]);
+                output.push('\\');
+                start = offset;
+            }
+            _ => {}
+        }
+    }
+    if output.is_empty() {
+        return Cow::Borrowed(pattern);
+    }
+    output.push_str(&pattern[start..]);
+    Cow::Owned(output)
+}
+
+/// Whether the text after a `{` completes `{n}`, `{n,}` or `{n,m}`.
+fn starts_counted_repeat(after_brace: &str) -> bool {
+    fn after_number(s: &str) -> Option<&str> {
+        let n = s.bytes().take_while(u8::is_ascii_digit).count();
+        (n != 0 && !(n > 1 && s.starts_with('0'))).then_some(&s[n..])
+    }
+    let Some(rest) = after_number(after_brace) else {
+        return false;
+    };
+    if rest.starts_with('}') || rest.starts_with(",}") {
+        return true;
+    }
+    rest.strip_prefix(',')
+        .and_then(after_number)
+        .is_some_and(|tail| tail.starts_with('}'))
 }
 
 /// The pattern with each `\x{HH}` of at most a byte's value written `\xHH`.
@@ -487,6 +558,38 @@ mod tests {
         let text = op.execute("aBcb");
         assert_eq!(text.matched_value.as_deref(), Some("aBc"));
         assert_eq!(text.captures, ["B", "b"]);
+    }
+
+    #[test]
+    fn only_a_brace_that_opens_no_counted_repetition_is_escaped() {
+        for (pattern, literal) in [
+            ("^G[E]T{ok}$", r"^G[E]T\{ok}$"),
+            ("c{01}", r"c\{01}"),
+            ("cat{z", r"cat\{z"),
+            (r"\x{41}{field}", r"\x{41}\{field}"),
+            (r"\p{Greek}{2}\P{L}{,3}", r"\p{Greek}{2}\P{L}\{,3}"),
+            ("c{2,3}d{2,}e{4}", "c{2,3}d{2,}e{4}"),
+            (r"a\{b", r"a\{b"),
+            ("plain", "plain"),
+        ] {
+            assert_eq!(literal_braces(pattern), literal, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn multi_line_reaches_the_regex_and_its_requirements() {
+        for pattern in ["^a.b$", r"^a.b\xff?$", r"^a.b\p{Greek}?$"] {
+            let plain = RxOperator::new(pattern).unwrap();
+            let flagged = RxOperator::with_multi_line(pattern, true).unwrap();
+            // DOTALL either way
+            assert!(plain.execute_bytes(b"a\nb").unwrap().matched);
+            for value in [&b"x\na\nb"[..], b"\xfe\na\nb\n"] {
+                assert!(!plain.execute_bytes(value).unwrap().matched);
+                assert!(flagged.execute_bytes(value).unwrap().matched);
+            }
+        }
+        let off = RxOperator::with_multi_line("(?-m)^b$", true).unwrap();
+        assert!(!off.execute("a\nb").matched);
     }
 
     #[test]
