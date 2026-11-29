@@ -125,14 +125,14 @@ struct MatchedVariable {
 }
 
 /// The name of a value a rule tests, rendered only when the value matches.
-enum TargetName<'a> {
+enum TargetName<'n, 'a> {
     /// A resolved variable value.
-    Value(ResolvedName<'a>),
+    Value(&'n ResolvedName<'a>),
     /// The count of a `&VARIABLE` target.
     Count(VariableName),
 }
 
-impl TargetName<'_> {
+impl TargetName<'_, '_> {
     fn rendered(&self) -> String {
         match self {
             Self::Value(name) => name.reported(),
@@ -1383,7 +1383,7 @@ impl Transaction {
         let schema_body = (rule.operator_spec.name == OperatorName::ValidateSchema)
             .then(|| self.request.json_body())
             .flatten();
-        let mut test = |name: TargetName<'_>, value: Cow<'_, str>| {
+        let mut test = |name: TargetName<'_, '_>, value: &str| {
             let operator: &dyn Operator = if !expands_operand {
                 rule.operator.as_ref()
             } else if let Some(key) = plan.and_then(|p| p.within_tx_key.as_deref()) {
@@ -1438,7 +1438,7 @@ impl Transaction {
             // first stage that matches being the match (CRS 930110 finds
             // `..\` before t:cmdLine deletes the backslash)
             let (transformed, result) = if let Some(body) = schema_body {
-                let transformed = rule.transformations.apply(&value);
+                let transformed = rule.transformations.apply(value);
                 let mut result = operator.execute_for_rule(body, rule.operator_negated);
                 // A violation is reported against the target the rule named.
                 if result.matched {
@@ -1446,7 +1446,7 @@ impl Transaction {
                 }
                 (transformed, result)
             } else if rule.multi_match {
-                let Some(hit) = rule.transformations.find_stage(&value, |stage| {
+                let Some(hit) = rule.transformations.find_stage(value, |stage| {
                     let result = operator.execute_for_rule(stage, rule.operator_negated);
                     (result.matched != rule.operator_negated).then_some(result)
                 }) else {
@@ -1454,7 +1454,7 @@ impl Transaction {
                 };
                 hit
             } else {
-                let transformed = rule.transformations.apply(&value);
+                let transformed = rule.transformations.apply(value);
                 let result = operator.execute_for_rule(&transformed, rule.operator_negated);
                 (transformed, result)
             };
@@ -1530,7 +1530,7 @@ impl Transaction {
                 if spec.count_mode {
                     count += 1;
                 } else {
-                    test(TargetName::Value(name), value);
+                    test(TargetName::Value(&name), &value);
                 }
             };
             // A target the plan prepared is read where the plan says; the
@@ -1554,7 +1554,7 @@ impl Transaction {
                 Some(TargetPlan::Resolver) | None => resolver.visit(spec, &mut each),
             }
             if spec.count_mode {
-                test(TargetName::Count(spec.name), Cow::Owned(count.to_string()));
+                test(TargetName::Count(spec.name), &count.to_string());
             }
         }
 
