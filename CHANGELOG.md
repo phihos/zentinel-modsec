@@ -11,6 +11,15 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 
 ### Added
 
+- `TIME`, `TIME_EPOCH`, `TIME_DAY`, `TIME_HOUR`, `TIME_MIN`, `TIME_SEC`,
+  `TIME_WDAY`, `TIME_MON`, `TIME_YEAR` and `DURATION`, which were reported as
+  not implemented. As in ModSecurity v3 each reads the clock when a rule asks
+  for it, in the local time zone: `TIME` is `hh:mm:ss`, the day, hour, minute
+  and second have two digits, `TIME_WDAY` counts from Monday as 1 to Sunday
+  as 7, `TIME_MON` is not padded, and `DURATION` is the seconds since the
+  transaction was created, with six decimals (of the wall clock, where
+  ModSecurity counts the CPU time of the process). The local time zone comes
+  from the new dependency `chrono`.
 - With `CompileOptions::coraza_rule_semantics`, a disruptive action answers
   the status Coraza would: `status:0` names no status, so `deny,status:0`
   answers 403 and `block,status:0` the default status; `redirect` keeps only

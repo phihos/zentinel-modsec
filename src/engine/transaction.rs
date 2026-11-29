@@ -31,8 +31,8 @@ use crate::parser::{
     VariableSpec,
 };
 use crate::variables::{
-    Collection, HashMapCollection, MutableCollection, RequestData, ResolvedName, ResponseData,
-    TxCollection, VariableResolver, CAPTURE_KEYS,
+    since_epoch, Collection, HashMapCollection, MutableCollection, RequestData, ResolvedName,
+    ResponseData, TxCollection, VariableResolver, CAPTURE_KEYS,
 };
 
 /// Whether a lowercased Content-Type denotes a JSON body.
@@ -299,7 +299,8 @@ impl Transaction {
     /// Create a new transaction.
     pub fn new(ruleset: Arc<CompiledRuleset>, default_status: u16) -> Self {
         let mut request = RequestData::new();
-        request.unique_id = generate_unique_id();
+        request.started = since_epoch();
+        request.unique_id = generate_unique_id(request.started);
         request.coraza_body_variables = ruleset.options().coraza_body_variables;
         request.coraza_request_uri = ruleset.options().coraza_rule_semantics;
         let mut response = ResponseData::new();
@@ -2025,7 +2026,7 @@ impl std::fmt::Debug for Transaction {
 
 /// A fresh identifier for a new transaction, backing `UNIQUE_ID`.
 ///
-/// Three parts: the creation time in microseconds, so IDs stay distinct
+/// Three parts: the creation time `now` in microseconds, so IDs stay distinct
 /// across restarts; a process-wide sequence number, so two transactions
 /// created in the same microsecond still differ; and a random part, so the
 /// value cannot be predicted. CRS hashes it to decide which requests fall
@@ -2035,18 +2036,14 @@ impl std::fmt::Debug for Transaction {
 /// The random part comes from the standard library's per-process hash seed,
 /// which avoids a dependency on a random number crate for a value that does
 /// not need to be cryptographically strong.
-fn generate_unique_id() -> String {
+fn generate_unique_id(now: std::time::Duration) -> String {
     use std::collections::hash_map::RandomState;
     use std::hash::{BuildHasher, Hasher};
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
     let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
     let mut hasher = RandomState::new().build_hasher();
     hasher.write_u64(seq);
     hasher.write_u128(now.as_nanos());
