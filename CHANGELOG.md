@@ -258,6 +258,14 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   and hashed as itself. `t:utf8ToUnicode` leaves such a byte as it is.
 - A transformation pipeline takes the part of a value a custom transformation
   returned borrowed; it kept the previous stage, and `multiMatch` skipped it.
+### Fixed
+
+- **A self-closing XML element is closed.** `<item/>` was read as an opening
+  tag alone, so it stayed open: every element after it was named as its
+  child (`xml.order.item.note` for a sibling `note`), and the document ended
+  with an element open, which set `REQBODY_ERROR` as for a truncated body.
+  A rule on `REQBODY_ERROR`, as CRS 200002 is, therefore denied any XML
+  request with a self-closing element.
 
 ## [0.14.0] - 2026-11-28
 
