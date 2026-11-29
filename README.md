@@ -239,8 +239,9 @@ XML schema a load error instead.
 `none`.
 
 **Body processors:** URL-encoded forms, multipart (including
-`MULTIPART_PART_HEADERS`, `MULTIPART_STRICT_ERROR` and the other
-`MULTIPART_*` flags), JSON and XML. XML is read with `quick-xml`, which
+`MULTIPART_PART_HEADERS`, `MULTIPART_NAME`, `MULTIPART_FILENAME`,
+`MULTIPART_STRICT_ERROR` and the other `MULTIPART_*` flags), JSON and XML.
+XML is read with `quick-xml`, which
 does not expand entities. XPath is not supported: `XML:/*` and `XML://@*`
 (every `XML:` target in stock CRS) resolve against the flattened body, and
 richer XPath expressions are reported when the rules load.

@@ -35,6 +35,12 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   only the rules declared before it, and a `SecAction` can start or continue
   a chain. Without it the directive is still skipped, now with a warning from
   the compiler instead of the parser.
+- `MULTIPART_NAME` and `MULTIPART_FILENAME`, collections keyed by part name
+  as in ModSecurity v3: the name of every part the multipart processor kept,
+  and the filename of every file part. `MULTIPART_DUPLICATE_PART_HEADER` is 1
+  when a part repeated a header or a Content-Disposition parameter, which
+  `MULTIPART_STRICT_ERROR` already counted. `RequestData` gains
+  `multipart_names` and `multipart_filenames`.
 
 ### Performance
 
