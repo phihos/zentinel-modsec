@@ -11,6 +11,14 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 
 ### Added
 
+- `CompileOptions::unknown_matched_var`, which `CORAZA` selects: a match that
+  has no variable gives `MATCHED_VAR` and `MATCHED_VAR_NAME` their values, as
+  in Coraza, which runs a `SecAction` and a `SecMarker` as rules that match
+  without reading anything. After a `SecAction`, and after a `SecMarker` the
+  rules pass, `MATCHED_VAR` is empty and `MATCHED_VAR_NAME` is `UNKNOWN`
+  until a variable matches; a marker a `skipAfter` jumps to or over is not
+  passed. Both also have a value before any match, the empty one. Without
+  the option nothing changes.
 - `TIME`, `TIME_EPOCH`, `TIME_DAY`, `TIME_HOUR`, `TIME_MIN`, `TIME_SEC`,
   `TIME_WDAY`, `TIME_MON`, `TIME_YEAR` and `DURATION`, which were reported as
   not implemented. As in ModSecurity v3 each reads the clock when a rule asks

@@ -21,7 +21,7 @@ use super::intervention::{Intervention, RuleMessage};
 use super::operand_macro::{self, OperandMacro};
 use super::phase::Phase;
 use super::plan::{RulePlan, TargetPlan, Widths};
-use super::ruleset::{CompiledRule, CompiledRuleset, RuleEngineMode};
+use super::ruleset::{CompiledRule, CompiledRuleset, Marker, RuleEngineMode};
 use super::scoring::ANOMALY_SCORE;
 use crate::actions::{DisruptiveOutcome, FlowOutcome, SetVarOp as RuleSetVar, SetVarOperation};
 use crate::error::Result;
@@ -303,6 +303,9 @@ impl Transaction {
         request.unique_id = generate_unique_id(request.started);
         request.coraza_body_variables = ruleset.options().coraza_body_variables;
         request.coraza_request_uri = ruleset.options().coraza_rule_semantics;
+        if ruleset.options().unknown_matched_var {
+            request.unmatched_name = Some("");
+        }
         let mut response = ResponseData::new();
         if ruleset.options().received_header_names {
             request.headers = HashMapCollection::named();
@@ -818,6 +821,8 @@ impl Transaction {
         let ruleset = Arc::clone(&self.ruleset);
         let rules = ruleset.rules_for_phase(phase);
         let plans = ruleset.plans_for_phase(phase);
+        // A phase that resumes behind a marker has passed none up to it.
+        let mut resumed_behind = None;
         self.widths = Widths::of(&self.request);
 
         // The leading rules of phase 1 that read only TX leave the same state
@@ -832,7 +837,10 @@ impl Transaction {
             }
             _ => match self.pending_marker.take() {
                 Some(marker) => match ruleset.first_marker(&marker, phase) {
-                    Some(position) => position,
+                    Some(position) => {
+                        resumed_behind = Some(marker);
+                        position
+                    }
                     None => {
                         self.pending_marker = Some(marker);
                         return Ok(());
@@ -841,15 +849,30 @@ impl Transaction {
                 None => 0,
             },
         };
-        self.run_rules_from(rules, plans, start, phase, open_record)
+        if !ruleset.options().unknown_matched_var {
+            return self.run_rules_from(rules, plans, Uncounted, start, phase, open_record);
+        }
+        let markers = ruleset.markers_for_phase(phase);
+        let next = match resumed_behind {
+            Some(marker) => markers
+                .iter()
+                .position(|ahead| *ahead.name == *marker)
+                .map_or(0, |marker| marker + 1),
+            None => markers.partition_point(|marker| marker.position < start),
+        };
+        let markers = Counted::new(&markers[next..], rules.len());
+        self.run_rules_from(rules, plans, markers, start, phase, open_record)
     }
 
     /// Run `rules`, the rules of `phase`, from the one at `start`. `plans`
     /// holds their plans by position; a rule past its end runs without one.
-    fn run_rules_from(
+    /// `variableless` says whether a match without a variable counts, and
+    /// holds the markers still ahead if so.
+    fn run_rules_from<M: VariablelessMatches>(
         &mut self,
         rules: &[CompiledRule],
         plans: &[RulePlan],
+        mut variableless: M,
         start: usize,
         phase: Phase,
         open_record: &mut Option<OpenRecord>,
@@ -875,7 +898,7 @@ impl Transaction {
         // the allocation for later rules that match several values.
         let mut matches = Vec::new();
         let mut idx = start;
-        while idx < rules.len() {
+        while variableless.rule_at(idx, rules.len(), &mut self.request) {
             // Handle skip. A chain is one rule, as it is in ModSecurity:
             // its links are passed over with its starter.
             if skip_count > 0 {
@@ -999,6 +1022,9 @@ impl Transaction {
                 // adds to them, and the record of the starter copies what
                 // it shows.
                 let adds_to_chain = chain_scoped && chain_state.in_chain;
+                if M::COUNT {
+                    self.request.unmatched_name = None;
+                }
                 if chain_scoped {
                     self.matched_link_start = if adds_to_chain {
                         self.matched_vars.len()
@@ -1088,6 +1114,8 @@ impl Transaction {
                             }
                         }
                         self.matched_vars.push((var.name, var.value));
+                    } else if M::COUNT {
+                        self.request.unmatched_name = Some(UNKNOWN_NAME);
                     }
                     // TX:0 (the whole match) and TX:1..TX:9, before any setvar
                     // reads `%{tx.N}`.
@@ -1256,6 +1284,7 @@ impl Transaction {
                         // The flow outcome is the last flow action of the
                         // rule it came from, which is the one resolved.
                         skip_after = Some(acting_rule.skip_after_index);
+                        variableless.jump(acting_rule.skip_after_index, marker, rules.len());
                         // A multiphase ruleset goes on at a marker this
                         // phase does not have ahead in the next phase.
                         if acting_rule.skip_after_index.is_none()
@@ -1704,12 +1733,8 @@ impl Transaction {
         // of the macro, where ModSecurity expands it to nothing.
         let keep_absent = self.ruleset.options().coraza_rule_semantics;
         operand_macro::expand(arg, keep_absent, |operand| match operand {
-            OperandMacro::MatchedVar => Some(Cow::Borrowed(
-                self.matched_vars.last().map_or("", |(_, v)| v.as_str()),
-            )),
-            OperandMacro::MatchedVarName => Some(Cow::Borrowed(
-                self.matched_vars.last().map_or("", |(n, _)| n.as_str()),
-            )),
+            OperandMacro::MatchedVar => Some(Cow::Borrowed(self.last_match().1)),
+            OperandMacro::MatchedVarName => Some(Cow::Borrowed(self.last_match().0)),
             OperandMacro::Tx(name) => tx(name),
             OperandMacro::Bare(name) => {
                 let variable = name.to_ascii_uppercase();
@@ -1853,6 +1878,15 @@ impl Transaction {
         Ok(())
     }
 
+    /// `MATCHED_VAR_NAME` and `MATCHED_VAR` as a macro expands them.
+    fn last_match(&self) -> (&str, &str) {
+        match (self.request.unmatched_name, self.matched_vars.last()) {
+            (Some(name), _) => (name, ""),
+            (None, Some((name, value))) => (name, value),
+            (None, None) => ("", ""),
+        }
+    }
+
     /// The first value of a variable written as a rule target (`ARGS:_method`,
     /// `REQUEST_METHOD`), for a macro, if it has a value. `None` when the
     /// name is not a variable this engine resolves.
@@ -1890,6 +1924,8 @@ impl Transaction {
     /// `%{tx.3}` after a match with two groups then sees the old value. No
     /// ruleset should depend on a leftover like that, so the stale read is
     /// closed here.
+    // Called once, from each copy of the interpreter (`VariablelessMatches`).
+    #[inline(always)]
     fn store_captures(&mut self, whole: Option<String>, groups: &[String]) {
         self.tx.delete_captures();
         if let Some(w) = whole {
@@ -1902,6 +1938,8 @@ impl Transaction {
 
     /// Publish the candidates `@validateNid` accepted, each under its
     /// position. Slots of rejected candidates keep what they held.
+    // Called once, from each copy of the interpreter (`VariablelessMatches`).
+    #[inline(always)]
     fn store_candidates(&mut self, candidates: &[String]) {
         for (slot, candidate) in candidates.iter().enumerate() {
             if !candidate.is_empty() {
@@ -1911,6 +1949,8 @@ impl Transaction {
     }
 
     /// Apply a setvar operation.
+    // Called once, from each copy of the interpreter (`VariablelessMatches`).
+    #[inline(always)]
     fn apply_setvar(&mut self, op: &RuleSetVar, rule_id: Option<&str>) {
         // The variable name may carry a macro too (CRS 920450:
         // `tx.header_name_920450_%{tx.0}`, one variable per request header);
@@ -2023,6 +2063,100 @@ impl std::fmt::Debug for Transaction {
             .finish()
     }
 }
+
+/// Whether a match that has no variable counts as a match of the variable
+/// `UNKNOWN` (`CompileOptions::unknown_matched_var`), and the markers the
+/// rules of a phase pass on their way, which are such matches then.
+///
+/// The interpreter is compiled once for each implementation, so that a
+/// ruleset without the option runs the loop it always ran. What the loop
+/// calls in one place only is inlined into both copies, as it was into the
+/// one: the compiler leaves a function that has two callers out of line.
+trait VariablelessMatches {
+    /// Whether such a match counts.
+    const COUNT: bool;
+
+    /// Whether there is a rule at `idx` of the `len` rules of the phase,
+    /// having counted the markers before it, or behind the last rule, as
+    /// matches of `request`.
+    fn rule_at(&mut self, idx: usize, len: usize, request: &mut RequestData) -> bool;
+
+    /// A rule jumps behind the marker `name` at `position`, or past the
+    /// last of the `len` rules when there is no position: the markers up to
+    /// the one named are not passed.
+    fn jump(&mut self, position: Option<usize>, name: &str, len: usize);
+}
+
+/// A match without a variable leaves `MATCHED_VAR` as it is.
+struct Uncounted;
+
+impl VariablelessMatches for Uncounted {
+    const COUNT: bool = false;
+
+    #[inline(always)]
+    fn rule_at(&mut self, idx: usize, len: usize, _: &mut RequestData) -> bool {
+        idx < len
+    }
+
+    #[inline(always)]
+    fn jump(&mut self, _: Option<usize>, _: &str, _: usize) {}
+}
+
+/// A match without a variable counts, and so do these markers: those of a
+/// phase that are still ahead, in order.
+struct Counted<'a> {
+    ahead: &'a [Marker],
+    /// The rule the first of them stands before, or the number of rules:
+    /// the rules up to it run without a look at the markers.
+    bound: usize,
+}
+
+impl<'a> Counted<'a> {
+    /// `ahead` before the rules of a phase that has `len` of them.
+    fn new(ahead: &'a [Marker], len: usize) -> Self {
+        let bound = ahead.first().map_or(len, |marker| marker.position);
+        Self { ahead, bound }
+    }
+
+    /// Count the markers up to the rule at `idx` as matches.
+    #[cold]
+    fn pass(&mut self, idx: usize, len: usize, request: &mut RequestData) {
+        let passed = self
+            .ahead
+            .iter()
+            .take_while(|marker| marker.position <= idx)
+            .count();
+        if passed > 0 {
+            request.unmatched_name = Some(UNKNOWN_NAME);
+        }
+        *self = Self::new(&self.ahead[passed..], len);
+    }
+}
+
+impl VariablelessMatches for Counted<'_> {
+    const COUNT: bool = true;
+
+    fn rule_at(&mut self, idx: usize, len: usize, request: &mut RequestData) -> bool {
+        if idx >= self.bound {
+            self.pass(idx, len, request);
+        }
+        idx < len
+    }
+
+    fn jump(&mut self, position: Option<usize>, name: &str, len: usize) {
+        let target = position.and_then(|position| {
+            let named = |marker: &Marker| marker.position == position && *marker.name == *name;
+            self.ahead.iter().position(named)
+        });
+        let behind = target.map_or(self.ahead.len(), |target| target + 1);
+        *self = Self::new(&self.ahead[behind..], len);
+    }
+}
+
+/// The name `MATCHED_VAR_NAME` has after a match without a variable, with
+/// `CompileOptions::unknown_matched_var`: that of the variable Coraza
+/// records for a `SecAction` and a `SecMarker`.
+const UNKNOWN_NAME: &str = "UNKNOWN";
 
 /// A fresh identifier for a new transaction, backing `UNIQUE_ID`.
 ///

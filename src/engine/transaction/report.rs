@@ -345,6 +345,8 @@ impl Transaction {
     }
 
     /// A rule's disruptive action was held back in detection-only mode.
+    // Called once, from each copy of the interpreter (`VariablelessMatches`).
+    #[inline(always)]
     pub(super) fn report_detection(
         &mut self,
         outcome: &DisruptiveOutcome,
@@ -386,6 +388,8 @@ impl Transaction {
     /// A value matched `rule`, which sits at `at`, and the rule's `capture`
     /// and `setvar` have run for it: the rule's `first` value or a later
     /// one, of a rule that continues a chain (`in_chain`) or begins anew.
+    // Called once, from each copy of the interpreter (`VariablelessMatches`).
+    #[inline(always)]
     pub(super) fn report_match(
         &mut self,
         at: RuleAt,
@@ -429,6 +433,8 @@ impl Transaction {
 
     /// `rule`, which sits at `at`, matched: a rule outside a chain, or the
     /// starter of a chain whose last link has now matched.
+    // Called once, from each copy of the interpreter (`VariablelessMatches`).
+    #[inline(always)]
     pub(super) fn report_rule(&mut self, at: RuleAt, rule: &CompiledRule) {
         let first = self.reporting.first_message.take();
         // What is open belongs to this rule, or to a chain that failed

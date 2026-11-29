@@ -54,6 +54,8 @@ impl ChainHistory {
         true
     }
 
+    // Called once, from each copy of the interpreter (`VariablelessMatches`).
+    #[inline(always)]
     pub(super) fn complete(&mut self, id: &str) {
         let chain = std::mem::take(&mut self.pending);
         if let Some(histories) = self.completed.get_mut(id) {

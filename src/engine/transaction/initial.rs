@@ -10,7 +10,7 @@
 
 use super::record::{MessageRecord, RuleAt};
 use super::report::{PreparedReport, Reporting};
-use super::{MatchedData, OpenRecord, Transaction};
+use super::{Counted, MatchedData, OpenRecord, Transaction, Uncounted};
 use crate::actions::{DisruptiveOutcome, FlowOutcome, SetVarOperation};
 use crate::engine::operand_macro;
 use crate::engine::phase::Phase;
@@ -28,6 +28,8 @@ pub(in crate::engine) struct InitialState {
     capture_slots: u16,
     matched_rules: Vec<RuleAt>,
     matched_vars: Vec<(String, String)>,
+    /// `RequestData::unmatched_name` as the rules left it.
+    unmatched_name: Option<&'static str>,
     messages: Vec<MessageRecord>,
     captures: Vec<String>,
     pub(super) matched_data: Vec<MatchedData>,
@@ -73,15 +75,15 @@ impl InitialState {
             // so the interpreter carries nothing from one to the next but
             // the transaction and the open record.
             let next = count + 1;
-            scratch
-                .run_rules_from(
-                    &rules[..next],
-                    &[],
-                    count,
-                    Phase::RequestHeaders,
-                    &mut open_record,
-                )
-                .ok()?;
+            let leading = &rules[..next];
+            let phase = Phase::RequestHeaders;
+            if options.unknown_matched_var {
+                let unknown = Counted::new(&[], next);
+                scratch.run_rules_from(leading, &[], unknown, count, phase, &mut open_record)
+            } else {
+                scratch.run_rules_from(leading, &[], Uncounted, count, phase, &mut open_record)
+            }
+            .ok()?;
             count = next;
         }
         if count == 0 {
@@ -94,6 +96,7 @@ impl InitialState {
             capture_slots,
             matched_rules: scratch.matched_rules.into_pending(),
             matched_vars: scratch.matched_vars,
+            unmatched_name: scratch.request.unmatched_name,
             messages: scratch.messages.into_pending(),
             captures: scratch.captures,
             matched_data: std::mem::take(scratch.matched_data.records_mut()),
@@ -117,6 +120,7 @@ impl InitialState {
         transaction.tx.share(&self.tx, self.capture_slots);
         transaction.matched_rules.restore(&self.matched_rules);
         transaction.matched_vars.clone_from(&self.matched_vars);
+        transaction.request.unmatched_name = self.unmatched_name;
         transaction.messages.restore(&self.messages);
         transaction.captures.clone_from(&self.captures);
         transaction

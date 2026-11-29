@@ -190,6 +190,8 @@ impl MatchDataLog {
         }
     }
 
+    // Called once, from each copy of the interpreter (`VariablelessMatches`).
+    #[inline(always)]
     pub(super) fn push_prepared(&mut self, at: RuleAt, ruleset: &CompiledRuleset) {
         if let Some(records) = self.published.get_mut() {
             records.push(at.prepared_data(ruleset).clone());

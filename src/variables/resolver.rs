@@ -710,7 +710,9 @@ impl<'a> VariableResolver<'a> {
 
             // Matched variables
             VariableName::MatchedVar => {
-                if let Some(v) = self.matched_var {
+                if request.unmatched_name.is_some() {
+                    scalar(visit, "MATCHED_VAR", "")
+                } else if let Some(v) = self.matched_var {
                     scalar(visit, "MATCHED_VAR", v)
                 }
             }
@@ -723,7 +725,9 @@ impl<'a> VariableResolver<'a> {
                 );
             }
             VariableName::MatchedVarName => {
-                if let Some((name, _)) = self.matched_vars.last() {
+                if let Some(name) = request.unmatched_name {
+                    scalar(visit, "MATCHED_VAR_NAME", name)
+                } else if let Some((name, _)) = self.matched_vars.last() {
                     scalar(visit, "MATCHED_VAR_NAME", name)
                 }
             }

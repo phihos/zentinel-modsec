@@ -60,6 +60,12 @@ pub struct RequestData {
     pub multipart: Option<super::MultipartFlags>,
     /// Identifier unique to this transaction. Backs `UNIQUE_ID`.
     pub unique_id: String,
+    /// The name `MATCHED_VAR_NAME` has, with an empty `MATCHED_VAR`, while
+    /// they are not those of a variable that matched: `UNKNOWN` after a
+    /// match without a variable and the empty name before any match. Only
+    /// with `CompileOptions::unknown_matched_var`; `None` otherwise and
+    /// once a variable matched.
+    pub(crate) unmatched_name: Option<&'static str>,
     /// When the transaction was created, as the time since the Unix epoch.
     /// `DURATION` counts from here.
     pub(crate) started: std::time::Duration,

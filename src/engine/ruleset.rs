@@ -117,10 +117,20 @@ pub struct Rules {
     /// be able to resume at the phase-2 position of the same marker. A name
     /// holds its declarations in the order they were written.
     markers: HashMap<String, Vec<MarkerPositions>>,
+    /// The name of every marker, in the order they were declared.
+    marker_order: Vec<Box<str>>,
 }
 
 /// The index a marker occupies in each phase's rule list, by phase number.
 type MarkerPositions = [usize; Phase::ALL.len()];
+
+/// A marker as the rules of one phase pass it.
+pub(super) struct Marker {
+    /// The rule of the phase it stands before, or the number of rules for a
+    /// marker behind the last of them.
+    pub(super) position: usize,
+    pub(super) name: Box<str>,
+}
 
 /// Where `phase` stands in a [`MarkerPositions`].
 fn phase_slot(phase: Phase) -> usize {
@@ -133,6 +143,7 @@ impl Rules {
         Self {
             by_phase: HashMap::new(),
             markers: HashMap::new(),
+            marker_order: Vec::new(),
         }
     }
 
@@ -173,7 +184,28 @@ impl Rules {
     /// Record a marker at the current end of every phase's rule list.
     pub fn add_marker(&mut self, name: String) {
         let positions = Phase::ALL.map(|phase| self.by_phase.get(&phase).map_or(0, |v| v.len()));
+        self.marker_order.push(name.as_str().into());
         self.markers.entry(name).or_default().push(positions);
+    }
+
+    /// The markers of each phase, in the order they were declared, which is
+    /// the order of their positions.
+    fn markers_by_phase(&self) -> [Vec<Marker>; Phase::ALL.len()] {
+        let mut by_phase = Phase::ALL.map(|_| Vec::with_capacity(self.marker_order.len()));
+        // How many declarations of each name were seen.
+        let mut seen: HashMap<&str, usize> = HashMap::new();
+        for name in &self.marker_order {
+            let nth = seen.entry(name).or_default();
+            let positions = self.markers.get(&**name).and_then(|all| all.get(*nth));
+            *nth += 1;
+            for (markers, position) in by_phase.iter_mut().zip(positions.into_iter().flatten()) {
+                markers.push(Marker {
+                    position: *position,
+                    name: name.clone(),
+                });
+            }
+        }
+        by_phase
     }
 
     /// Get rules for a phase.
@@ -212,7 +244,9 @@ impl Rules {
     /// With `forward_only`, as Coraza resolves a jump, a rule resumes at the
     /// next marker of that name declared after it.
     fn resolve_skip_targets(&mut self, forward_only: bool) {
-        let Self { by_phase, markers } = self;
+        let Self {
+            by_phase, markers, ..
+        } = self;
         for (phase, rules) in by_phase {
             let slot = phase_slot(*phase);
             for (index, rule) in rules.iter_mut().enumerate() {
@@ -258,6 +292,9 @@ pub struct CompiledRuleset {
     body_config: BodyConfig,
     /// What the configuration asks for that the engine does not do.
     diagnostics: Vec<LoadDiagnostic>,
+    /// The markers of each phase, where a marker the rules pass counts as a
+    /// match (`CompileOptions::unknown_matched_var`), and none otherwise.
+    passed_markers: [Vec<Marker>; Phase::ALL.len()],
 }
 
 /// Behaviors a connector can select when it compiles a ruleset.
@@ -450,6 +487,17 @@ pub struct CompileOptions {
     /// `MATCHED_VARS` holds. Otherwise the first such stage is the one
     /// match of the value.
     pub multi_match_every_stage: bool,
+    /// Have a match that has no variable give `MATCHED_VAR` and
+    /// `MATCHED_VAR_NAME` their values, as Coraza does, which runs a
+    /// `SecAction` and a `SecMarker` as rules that match without reading
+    /// anything: after a `SecAction` and after a `SecMarker` the rules pass,
+    /// `MATCHED_VAR` is empty and `MATCHED_VAR_NAME` is `UNKNOWN`, until the
+    /// next match of a variable. A marker a `skipAfter` jumps to, or over,
+    /// is not passed. Both variables also have a value before any match,
+    /// the empty one. By default, as in ModSecurity v3, they are absent
+    /// until a rule matches a variable and are those of the variable
+    /// matched last from then on.
+    pub unknown_matched_var: bool,
 }
 
 impl CompileOptions {
@@ -481,6 +529,7 @@ impl CompileOptions {
         caseless_member_keys: true,
         chain_scoped_matched_vars: true,
         multi_match_every_stage: true,
+        unknown_matched_var: true,
     };
 
     /// The operator these options have in place of the one `name` and
@@ -559,6 +608,7 @@ impl CompiledRuleset {
             options: CompileOptions::default(),
             body_config: BodyConfig::default(),
             diagnostics: Vec::new(),
+            passed_markers: Default::default(),
         }
     }
 
@@ -926,9 +976,18 @@ impl CompiledRuleset {
         ruleset.diagnostics = diagnostics.finish();
 
         // The rules are final now. An engine that is off runs none of them.
+        if options.unknown_matched_var {
+            ruleset.passed_markers = ruleset.rules.markers_by_phase();
+        }
         if ruleset.engine_mode != RuleEngineMode::Off {
-            ruleset.initial_state =
-                InitialState::prepare(ruleset.rules.for_phase(Phase::RequestHeaders), options);
+            // A marker that counts as a match is left to the interpreter,
+            // with the rules behind it.
+            let leading = ruleset.rules.for_phase(Phase::RequestHeaders);
+            let leading = match ruleset.markers_for_phase(Phase::RequestHeaders).first() {
+                Some(marker) => &leading[..marker.position],
+                None => leading,
+            };
+            ruleset.initial_state = InitialState::prepare(leading, options);
         }
         let shared_tx = ruleset.initial_state.as_ref().map(InitialState::tx);
         ruleset.plans = ruleset
@@ -975,6 +1034,12 @@ impl CompiledRuleset {
     /// Get rules for a phase.
     pub fn rules_for_phase(&self, phase: Phase) -> &[CompiledRule] {
         self.rules.for_phase(phase)
+    }
+
+    /// The markers of a phase that count as a match when the rules pass
+    /// them, in order.
+    pub(super) fn markers_for_phase(&self, phase: Phase) -> &[Marker] {
+        &self.passed_markers[phase_slot(phase)]
     }
 
     /// The plans of a phase's rules, by position.
