@@ -29,6 +29,10 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 - Borrow a single TX, header or matched-variable macro until its consumer needs owned text.
 - Keep the first value of each collection key in the map entry and allocate a list only when a duplicate arrives.
 
+### Changed
+
+- Skip impossible phrase searches on short ASCII targets and recognize dotted argument names when ruling out phrase and regex matches.
+
 ## [0.14.0] - 2026-11-28
 
 CRS conformance: 5,060 of 5,184 runnable cases, up from 4,979. Request data
