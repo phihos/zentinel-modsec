@@ -29,6 +29,10 @@ pub(super) enum TargetPlan {
     /// `REQUEST_HEADERS:key`: the key as the rule wrote it and as the
     /// headers store it.
     HeaderKey { key: String, lowered: String },
+    /// A target that holds nothing where the rule stands: `MATCHED_VARS`
+    /// in a rule that begins a logical rule, when the matches are scoped
+    /// to it.
+    Nothing,
 }
 
 /// Request collections whose presence or width can rule out one target.
@@ -293,6 +297,20 @@ impl RulePlan {
         };
         let sources = source.widths;
         sources != 0 && widths.all_too_short(sources, bounds)
+    }
+
+    /// Plan `MATCHED_VARS` and `MATCHED_VARS_NAMES` as empty: `rule` begins
+    /// a logical rule, which has matched nothing yet
+    /// (`CompileOptions::chain_scoped_matched_vars`).
+    pub(super) fn begin_without_matches(&mut self, rule: &CompiledRule) {
+        for (target, spec) in self.targets.iter_mut().zip(&rule.variables) {
+            if matches!(
+                spec.name,
+                VariableName::MatchedVars | VariableName::MatchedVarsNames
+            ) {
+                *target = TargetPlan::Nothing;
+            }
+        }
     }
 
     /// The plan of the target at `position` in the rule.
@@ -649,6 +667,7 @@ mod tests {
                     position,
                 } => format!("tx {key} {lowered} {position:?}"),
                 TargetPlan::HeaderKey { key, lowered } => format!("header {key} {lowered}"),
+                TargetPlan::Nothing => "nothing".to_string(),
             })
             .collect()
     }

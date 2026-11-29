@@ -176,6 +176,7 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 - `CompileOptions::caseless_member_keys` finds an argument or a cookie whatever case a rule names it in and reports it under the name it was received with, as Coraza does, and names a count the way Coraza names it (`REQUEST_COOKIES:theme` for `&REQUEST_COOKIES:THEME`). `CompileOptions::CORAZA` selects both options.
 - With `CompileOptions::coraza_rule_semantics`, a macro of a collection named alone (`%{ARGS}`) is its member with the empty key, and a member of a collection of names (`%{ARGS_NAMES.id}`) is the value of that member.
 - `VariableName::seclang_name` gives the name a rule writes a variable with.
+- `CompileOptions::chain_scoped_matched_vars` scopes `MATCHED_VARS` and `MATCHED_VARS_NAMES` to the logical rule, as in Coraza: a link of a chain reads the matches of every link before it, and a rule or a chain begins with none. `CompileOptions::CORAZA` selects it.
 
 ### Performance
 

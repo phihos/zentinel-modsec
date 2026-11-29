@@ -1,7 +1,8 @@
 //! A chain that fails part-way did not match: it must leave nothing in
 //! `matched_rules()` or `matched_data()` (zentinelproxy/zentinel-modsec#59).
 
-use zentinel_modsec::ModSecurity;
+use zentinel_modsec::parser::Parser;
+use zentinel_modsec::{CompileOptions, CompiledRuleset, ModSecurity};
 
 /// The shape of CRS 920170: a GET without a body must not report the rule.
 const RULE_920170: &str = "SecRuleEngine On\n\
@@ -157,4 +158,88 @@ SecRule REQUEST_METHOD "@streq GET" "id:99,phase:2,pass"
     assert_eq!(tx.rule_messages().len(), 2);
     assert_eq!(tx.audit_messages().len(), 2);
     assert_eq!(tx.matched_fields().count(), 4);
+}
+
+// --- MATCHED_VARS of a logical rule ----------------------------------------
+
+/// A GET of `/home` from example.com, with `MATCHED_VARS` scoped to the
+/// chain (`CompileOptions::chain_scoped_matched_vars`) or to the rule.
+fn chain_scoped(chain_scoped_matched_vars: bool, rules: &str) -> zentinel_modsec::Transaction {
+    let mut parser = Parser::new();
+    parser
+        .parse(&format!("SecRuleEngine DetectionOnly\n{rules}"))
+        .unwrap();
+    let options = CompileOptions {
+        chain_scoped_matched_vars,
+        ..CompileOptions::default()
+    };
+    let rules = CompiledRuleset::compile_with_options(parser.into_directives(), options).unwrap();
+    let mut tx = ModSecurity::new(rules).new_transaction();
+    tx.process_uri("/home", "GET", "HTTP/1.1").unwrap();
+    tx.add_request_header("Host", "example.com").unwrap();
+    tx.process_request_headers().unwrap();
+    tx
+}
+
+#[test]
+fn a_link_reads_the_matches_of_the_links_before_it_on_request() {
+    // The shape of CRS 932200: the last link tests what the chain matched,
+    // and scores once for each value.
+    let rules = r#"SecRule REQUEST_METHOD "@streq GET" "id:1,phase:1,pass,chain"
+SecRule REQUEST_HEADERS:Host "@streq example.com" "chain"
+SecRule MATCHED_VARS "@rx ^" "setvar:tx.values=+1,setvar:tx.names=%{tx.names}/%{MATCHED_VAR_NAME}"
+SecRule TX:values "@eq 2" "id:2,phase:1,pass"
+SecRule TX:names "@streq /MATCHED_VARS:REQUEST_METHOD/MATCHED_VARS:REQUEST_HEADERS:Host" "id:3,phase:1,pass"
+SecRule REQUEST_METHOD "@streq GET" "id:4,phase:1,pass,chain"
+SecRule REQUEST_URI "@streq /home" "chain"
+SecRule MATCHED_VARS:REQUEST_METHOD "@streq GET" "t:none"
+"#;
+    let tx = chain_scoped(true, rules);
+    assert_eq!(tx.matched_rules(), ["1", "2", "3", "4"]);
+    // Each link is recorded with the first value it matched itself.
+    let recorded: Vec<_> = tx
+        .matched_data()
+        .iter()
+        .map(|data| (data.rule_id.as_deref(), &*data.variable, &*data.value))
+        .collect();
+    assert_eq!(
+        recorded[..3],
+        [
+            (Some("1"), "REQUEST_METHOD", "GET"),
+            (Some("1"), "REQUEST_HEADERS:Host", "example.com"),
+            (Some("1"), "MATCHED_VARS:REQUEST_METHOD", "GET"),
+        ]
+    );
+    assert_eq!(
+        recorded[5..],
+        [
+            (Some("4"), "REQUEST_METHOD", "GET"),
+            (Some("4"), "REQUEST_URI", "/home"),
+            (Some("4"), "MATCHED_VARS:REQUEST_METHOD", "GET"),
+        ]
+    );
+
+    // By default a link reads the matches of the link before it alone.
+    let tx = chain_scoped(false, rules);
+    assert_eq!(tx.matched_rules(), ["1"]);
+}
+
+#[test]
+fn a_rule_begins_without_matches_of_its_own_on_request() {
+    let rules = r#"SecRule REQUEST_METHOD "@streq GET" "id:1,phase:1,pass"
+SecRule &MATCHED_VARS "@eq 0" "id:2,phase:1,pass"
+SecRule REQUEST_URI "@streq /missing" "id:3,phase:1,pass"
+SecRule MATCHED_VAR "@streq 0" "id:4,phase:1,pass"
+SecRule MATCHED_VARS_NAMES "@rx ^" "id:5,phase:1,pass"
+SecRule REQUEST_METHOD "@streq GET" "id:6,phase:1,pass,chain"
+SecRule REQUEST_URI "@streq /missing"
+SecRule &MATCHED_VARS "@eq 0" "id:7,phase:1,pass"
+"#;
+    // The scalar keeps the match made last, of whichever rule.
+    assert_eq!(
+        chain_scoped(true, rules).matched_rules(),
+        ["1", "2", "4", "7"]
+    );
+    // By default the matches of the rule before are there to read.
+    assert_eq!(chain_scoped(false, rules).matched_rules(), ["1", "5"]);
 }

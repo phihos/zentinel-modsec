@@ -432,6 +432,13 @@ pub struct CompileOptions {
     /// (`REQUEST_COOKIES:/^sid/`), and the selection in lower case unless
     /// it selects arguments.
     pub caseless_member_keys: bool,
+    /// Scope `MATCHED_VARS` and `MATCHED_VARS_NAMES` to the logical rule, as
+    /// Coraza does: a link of a chain reads the matches of every link before
+    /// it, not of the last one alone, and a rule or a chain begins with
+    /// none, where it otherwise reads the matches of the rule before it.
+    /// `MATCHED_VAR` and `MATCHED_VAR_NAME` are the match made last either
+    /// way.
+    pub chain_scoped_matched_vars: bool,
 }
 
 impl CompileOptions {
@@ -461,6 +468,7 @@ impl CompileOptions {
         coraza_transformations: true,
         received_header_names: true,
         caseless_member_keys: true,
+        chain_scoped_matched_vars: true,
     };
 
     /// The operator these options have in place of the one `name` and
@@ -923,6 +931,16 @@ impl CompiledRuleset {
                 if let Some(repeated) = &repeated_chains {
                     for (plan, repeated) in plans.iter_mut().zip(&repeated[phase_slot(*phase)]) {
                         plan.set_repeated_chain(*repeated);
+                    }
+                }
+                if options.chain_scoped_matched_vars {
+                    // A rule the rule before does not chain to begins anew.
+                    let mut link = false;
+                    for (plan, rule) in plans.iter_mut().zip(rules) {
+                        if !link {
+                            plan.begin_without_matches(rule);
+                        }
+                        link = rule.is_chain;
                     }
                 }
                 if options.substring_within || options.coraza_rule_semantics {

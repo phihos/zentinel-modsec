@@ -79,6 +79,10 @@ pub struct Transaction {
     allow_through: Option<Phase>,
     /// Matched variables for current rule evaluation.
     matched_vars: Vec<(String, String)>,
+    /// The first of `matched_vars` the rule that matched last matched
+    /// itself. Not 0 only with `CompileOptions::chain_scoped_matched_vars`,
+    /// for a link of a chain, which keeps the matches of the links before it.
+    matched_link_start: usize,
     /// The messages of the rules that matched (`RuleMessage`).
     messages: Records<MessageRecord>,
     /// Regex captures from last match.
@@ -233,6 +237,16 @@ impl MatchedData {
             .as_deref()
             .map(crate::bytes::request_bytes)
     }
+
+    /// Take the variable and value of the match at `index` of `matched`,
+    /// which stays there for a later link of the chain to read in
+    /// `MATCHED_VARS`.
+    fn close_copied(&mut self, matched: &[(String, String)], index: usize) {
+        if let Some((variable, value)) = matched.get(index) {
+            self.variable.clone_from(variable);
+            self.value.clone_from(value);
+        }
+    }
 }
 
 /// What a `setvar` did to a collection.
@@ -318,6 +332,7 @@ impl Transaction {
             matched_rules: Records::default(),
             allow_through: None,
             matched_vars: Vec::new(),
+            matched_link_start: 0,
             messages: Records::default(),
             captures: Vec::new(),
             controls,
@@ -849,6 +864,7 @@ impl Transaction {
         let mut pending_chain_data: Vec<MatchedData> = Vec::new();
         let mut skip_count: u32 = 0;
         let removal_precedes_skip = self.ruleset.options().coraza_rule_semantics;
+        let chain_scoped = self.ruleset.options().chain_scoped_matched_vars;
         // Set by a matched `skipAfter`: where to resume, which is `None` when
         // the marker does not exist. Resolved at load time
         // (`CompiledRule::skip_after_index`).
@@ -977,19 +993,37 @@ impl Transaction {
                 // rule would read the previous rule's matches. The record of
                 // the rule before takes its variable and value from there
                 // now that no rule reads them any more.
+                //
+                // A link of a chain whose matches are scoped to the chain
+                // adds to them, and the record of the starter copies what
+                // it shows.
+                let adds_to_chain = chain_scoped && chain_state.in_chain;
+                if chain_scoped {
+                    self.matched_link_start = if adds_to_chain {
+                        self.matched_vars.len()
+                    } else {
+                        0
+                    };
+                }
                 if let Some(open) = open_record.take() {
                     let record = match open {
                         OpenRecord::Recorded => self.matched_data.records_mut().last_mut(),
                         OpenRecord::Held => pending_chain_data.last_mut(),
                     };
-                    if let (Some(record), Some((name, value))) =
+                    if adds_to_chain {
+                        if let Some(record) = record {
+                            record.close_copied(&self.matched_vars, 0);
+                        }
+                    } else if let (Some(record), Some((name, value))) =
                         (record, self.matched_vars.first_mut())
                     {
                         record.variable = std::mem::take(name);
                         record.value = std::mem::take(value);
                     }
                 }
-                if let Some(record) = prepared {
+                if adds_to_chain {
+                    // Nothing to clear: the matches of the chain stay.
+                } else if let Some(record) = prepared {
                     self.matched_data
                         .push_prepared(RuleAt { phase, index: idx }, &self.ruleset);
                     self.matched_vars.truncate(1);
@@ -1072,6 +1106,20 @@ impl Transaction {
                         self.report_match(at, rule, n == 0, chain_state.in_chain);
                     }
                     captures = m.captures;
+                }
+                // The record of a link that added to the matches of its
+                // chain does not show the first of them, which the next
+                // match would give it.
+                if adds_to_chain {
+                    if let Some(open) = open_record.take() {
+                        let record = match open {
+                            OpenRecord::Recorded => self.matched_data.records_mut().last_mut(),
+                            OpenRecord::Held => pending_chain_data.last_mut(),
+                        };
+                        if let Some(record) = record {
+                            record.close_copied(&self.matched_vars, self.matched_link_start);
+                        }
+                    }
                 }
 
                 if rule.is_chain {
@@ -1621,6 +1669,7 @@ impl Transaction {
                 Some(TargetPlan::HeaderKey { key, lowered }) => {
                     resolver.visit_header_key(key, lowered, each)
                 }
+                Some(TargetPlan::Nothing) => {}
                 Some(TargetPlan::Resolver) | None => resolver.visit(spec, each),
             }
             if spec.count_mode {

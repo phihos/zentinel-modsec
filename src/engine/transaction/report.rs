@@ -412,7 +412,7 @@ impl Transaction {
                 fields.open.clear();
             }
             if first {
-                fields.seen = 0;
+                fields.seen = self.matched_link_start;
             }
             // A match without a variable, a `SecAction`'s, adds none.
             if self.matched_vars.len() > fields.seen {
