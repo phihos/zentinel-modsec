@@ -3,7 +3,7 @@
 //! Optimized with lazy regex compilation for fast rule parsing.
 
 use super::requirements::MatchRequirements;
-use super::traits::{Operator, OperatorResult};
+use super::traits::{ByteOperatorResult, Operator, OperatorResult};
 use crate::error::{Error, Result};
 use aho_corasick::AhoCorasick;
 use once_cell::sync::OnceCell;
@@ -241,6 +241,10 @@ impl Operator for RxOperator {
         }
     }
 
+    fn execute_rule_bytes(&self, value: &[u8], capture: bool) -> Result<ByteOperatorResult> {
+        Ok(self.execute_bytes(value)?.for_rule(capture))
+    }
+
     fn name(&self) -> &'static str {
         "rx"
     }
@@ -411,6 +415,10 @@ impl Operator for PmOperator {
         OperatorResult::matched(matched.clone())
     }
 
+    fn execute_rule_bytes(&self, value: &[u8], capture: bool) -> Result<ByteOperatorResult> {
+        Ok(self.execute_bytes(value)?.for_rule(capture))
+    }
+
     fn name(&self) -> &'static str {
         "pm"
     }
@@ -444,6 +452,41 @@ mod tests {
         assert!(op.execute("AB.CD").matched);
         assert!(op.execute("x y").matched);
         assert!(op.execute("É").matched);
+    }
+
+    #[test]
+    fn phrase_widths_respect_case_folding_and_binary_phrases() {
+        let op = PmOperator::new(&crate::bytes::text(b"/a Hello \xff!")).unwrap();
+        assert_eq!(op.minimum_match_widths(), Some((2, 5, 5)));
+        for (value, expected) in [
+            (b"a".as_slice(), None),
+            (b"halo", None),
+            (b"/A", Some(b"/a".as_slice())),
+            (b"hELLo", Some(b"Hello".as_slice())),
+            (b"\xff!", Some(b"\xff!".as_slice())),
+        ] {
+            assert_eq!(
+                op.execute_bytes(value).unwrap().matched_value.as_deref(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn dataset_phrases_report_the_bytes_found_and_up_to_nine_more() {
+        let op = PmOperator::from_dataset(&["b".into(), "abc".into()]).unwrap();
+        let result = op.execute_bytes(b"\xfeaBcbbBbbbbbbb\x80").unwrap();
+        assert_eq!(result.matched_value.as_deref(), Some(b"aBc".as_slice()));
+        assert_eq!(result.captures.len(), 9);
+        assert_eq!(result.captures[0], b"B");
+        assert_eq!(result.captures[3], b"B");
+        assert_eq!(result.captures[8], b"b");
+        let uncaptured = op.execute_rule_bytes(b"\xfeaBcb", false).unwrap();
+        assert_eq!(uncaptured.matched_value.as_deref(), Some(b"aBc".as_slice()));
+        assert!(uncaptured.captures.is_empty());
+        let text = op.execute("aBcb");
+        assert_eq!(text.matched_value.as_deref(), Some("aBc"));
+        assert_eq!(text.captures, ["B", "b"]);
     }
 
     #[test]

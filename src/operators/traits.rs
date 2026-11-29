@@ -69,6 +69,14 @@ impl ByteOperatorResult {
         Self::default()
     }
 
+    /// The result a rule without `capture` takes: the groups left out.
+    pub(crate) fn for_rule(mut self, capture: bool) -> Self {
+        if !capture {
+            self.captures.clear();
+        }
+        self
+    }
+
     /// The result as the text interface gives it: a byte that is not UTF-8
     /// as its stand-in character.
     pub fn into_text(self) -> OperatorResult {

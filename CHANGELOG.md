@@ -132,6 +132,12 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   after `URLENCODED` or `RAW`, and `ctl:forceRequestBodyVariable=On` selects
   `URLENCODED` for a body without a processor.
 - `Operator::execute_bytes` and `execute_rule_bytes` run an operator on the bytes of a value and return a `ByteOperatorResult` whose matched portion and captures are bytes. They are conversions around the text method: the bytes become text in which a byte that is not UTF-8 is its stand-in character, the operator runs once, and the result is read back as bytes. An operator written against the text method therefore inspects binary input unchanged.
+- `compile_operator_bytes` compiles an operator whose expanded argument is
+  bytes. A UTF-8 argument compiles as `compile_operator` compiles it; a byte
+  that is not UTF-8 is a byte of an `@rx` pattern and, for every other
+  operator, the stand-in character such a byte is in a value.
+  `execute_rule_bytes` of `@rx` and `@pm` leaves the groups out for a rule
+  without `capture`.
 
 ### Performance
 

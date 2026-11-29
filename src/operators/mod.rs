@@ -1,5 +1,6 @@
 //! Operator implementations for ModSecurity.
 
+mod byte_argument;
 mod comparison;
 mod detection;
 mod national_id;
@@ -11,6 +12,7 @@ pub(crate) mod schema;
 mod traits;
 mod validation;
 
+pub use byte_argument::compile_operator_bytes;
 pub use comparison::{BeginsWithOperator, ContainsOperator, EndsWithOperator, StreqOperator};
 pub use comparison::{EqOperator, GeOperator, GtOperator, LeOperator, LtOperator};
 pub use detection::{DetectSqliOperator, DetectXssOperator, DetectXssWholeNamespaceNamesOperator};
