@@ -28,12 +28,8 @@ fn decoding_never_replaces_binary_intermediate_bytes() {
         ("base64DecodeExt", b"_wCA", b"\xff\0\x80"),
         ("jsDecode", b"\\xff\\x00\\uFF1C\xff", b"\xff\0<\xff"),
         ("jsDecode", b"\\u00e9\\q\\", b"\xe9q\\"),
-        (
-            "cssDecode",
-            b"\\ff \\0 \\ff1c\xff",
-            b"\xff\0\xef\xbc\x9c\xff",
-        ),
-        ("cssDecode", b"\\1f37a\\q", b"\xf0\x9f\x8d\xba\\q"),
+        ("cssDecode", b"\\ff \\0 \\ff1c\xff", b"\xff\0<\xff"),
+        ("cssDecode", b"\\1f37a\\q", b"\xf0\x9f\x8d\xbaq"),
         ("escapeSeqDecode", b"\\xff\\000\\\"", b"\xff\0\""),
         (
             "escapeSeqDecode",
