@@ -26,6 +26,7 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 - Skip evaluating a rule when the request width bounds exclude every target.
 - Reuse numeric comparison results for unchanged shared TX defaults and materialize their audit records on first read.
 - Avoid collecting capture groups for a regex match discarded by a negated rule, and find the matched span directly for patterns without groups.
+- Borrow a single TX, header or matched-variable macro until its consumer needs owned text.
 
 ## [0.14.0] - 2026-11-28
 
