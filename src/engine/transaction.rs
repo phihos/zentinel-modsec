@@ -360,9 +360,25 @@ impl Transaction {
         Ok(())
     }
 
+    /// Process the request line as the bytes the request carried, none of
+    /// which need be UTF-8. No byte is replaced before the rules see it.
+    pub fn process_uri_bytes(&mut self, uri: &[u8], method: &[u8], protocol: &[u8]) -> Result<()> {
+        self.request.set_uri_bytes(uri);
+        self.request.set_method_bytes(method);
+        self.request.set_protocol_bytes(protocol);
+        Ok(())
+    }
+
     /// Add a request header.
     pub fn add_request_header(&mut self, name: &str, value: &str) -> Result<()> {
         self.request.add_header(name, value);
+        Ok(())
+    }
+
+    /// Add a request header as the bytes the request carried, which need
+    /// not be UTF-8.
+    pub fn add_request_header_bytes(&mut self, name: &[u8], value: &[u8]) -> Result<()> {
+        self.request.add_header_bytes(name, value);
         Ok(())
     }
 
@@ -522,6 +538,13 @@ impl Transaction {
     /// Add a response header.
     pub fn add_response_header(&mut self, name: &str, value: &str) -> Result<()> {
         self.response.add_header(name, value);
+        Ok(())
+    }
+
+    /// Add a response header as the bytes the response carried, which need
+    /// not be UTF-8.
+    pub fn add_response_header_bytes(&mut self, name: &[u8], value: &[u8]) -> Result<()> {
+        self.response.add_header_bytes(name, value);
         Ok(())
     }
 

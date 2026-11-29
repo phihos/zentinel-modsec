@@ -50,6 +50,16 @@ impl ResponseData {
         }
     }
 
+    /// Add a response header from the bytes the response carried, which
+    /// need not be UTF-8. No byte is replaced: one that is not UTF-8 is kept
+    /// as its stand-in character (crate::bytes).
+    pub fn add_header_bytes(&mut self, name: &[u8], value: &[u8]) {
+        self.add_header(
+            &crate::bytes::text_cow(name),
+            &crate::bytes::text_cow(value),
+        );
+    }
+
     /// Append to response body.
     pub fn append_body(&mut self, data: &[u8]) {
         self.body.extend_from_slice(data);

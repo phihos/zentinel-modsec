@@ -130,6 +130,8 @@ impl RequestData {
             request_uri(&uri_decode(uri))
         };
 
+        // The arguments of a target set before are not those of this one
+        self.args_get.clear();
         if let Some((path, query)) = uri.split_once('?') {
             self.path = uri_decode(path);
             self.query_string = query.to_string();
@@ -138,6 +140,58 @@ impl RequestData {
             self.path = uri_decode(uri);
             self.query_string.clear();
         }
+    }
+
+    /// Set the request target from the bytes the request carried, which
+    /// need not be UTF-8. No byte is replaced: one that is not UTF-8 is kept
+    /// as its stand-in character (crate::bytes), which the text fields show
+    /// and the byte accessors read back.
+    pub fn set_uri_bytes(&mut self, uri: &[u8]) {
+        self.set_uri(&crate::bytes::text_cow(uri));
+    }
+
+    /// The request target as it arrived.
+    pub fn uri_bytes(&self) -> Cow<'_, [u8]> {
+        crate::bytes::request_bytes(&self.uri_raw)
+    }
+
+    /// The decoded path of the request target, as bytes.
+    pub fn path_bytes(&self) -> Cow<'_, [u8]> {
+        crate::bytes::request_bytes(&self.path)
+    }
+
+    /// The query string as it arrived.
+    pub fn query_bytes(&self) -> Cow<'_, [u8]> {
+        crate::bytes::request_bytes(&self.query_string)
+    }
+
+    /// Set the HTTP method from the bytes the request carried.
+    pub fn set_method_bytes(&mut self, method: &[u8]) {
+        self.method = crate::bytes::text(method);
+    }
+
+    /// The HTTP method as it arrived.
+    pub fn method_bytes(&self) -> Cow<'_, [u8]> {
+        crate::bytes::request_bytes(&self.method)
+    }
+
+    /// Set the protocol from the bytes the request carried.
+    pub fn set_protocol_bytes(&mut self, protocol: &[u8]) {
+        self.protocol = crate::bytes::text(protocol);
+    }
+
+    /// The protocol as it arrived.
+    pub fn protocol_bytes(&self) -> Cow<'_, [u8]> {
+        crate::bytes::request_bytes(&self.protocol)
+    }
+
+    /// Add a request header from the bytes the request carried, which need
+    /// not be UTF-8.
+    pub fn add_header_bytes(&mut self, name: &[u8], value: &[u8]) {
+        self.add_header(
+            &crate::bytes::text_cow(name),
+            &crate::bytes::text_cow(value),
+        );
     }
 
     /// Set the HTTP method.
