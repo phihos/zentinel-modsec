@@ -106,3 +106,31 @@ fn nothing_is_recorded_unless_asked_for_and_reading_between_phases_goes_on() {
     assert_eq!(fields(&tx), [(Some("6"), "a")]);
     assert_eq!(tx.matched_rules(), ["1", "2", "3", "4", "6"]);
 }
+
+/// A name that is not UTF-8 is text with stand-ins; its bytes are what the
+/// request carried.
+#[test]
+fn a_name_that_is_not_utf8_is_given_as_the_bytes_the_request_carried() {
+    let engine = ModSecurity::from_string(
+        "SecRuleEngine On\nSecRule ARGS \"@streq green\" \"id:1,phase:1,pass\"\n",
+    )
+    .unwrap();
+    let mut tx = engine.new_transaction();
+    tx.record_matched_fields(8, |name| Some(name));
+    tx.process_uri_bytes(b"/?k%ff=green&plain=green", b"GET", b"HTTP/1.1")
+        .unwrap();
+    tx.process_request_headers().unwrap();
+    let names: Vec<_> = tx
+        .matched_fields_bytes()
+        .map(|(id, name)| (id, name.into_owned()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (Some("1"), b"ARGS:k\xff".to_vec()),
+            (Some("1"), b"ARGS:plain".to_vec())
+        ]
+    );
+    // The text shows the byte as its stand-in.
+    assert_eq!(tx.matched_fields().next().unwrap().1, "ARGS:k\u{f7ff}");
+}

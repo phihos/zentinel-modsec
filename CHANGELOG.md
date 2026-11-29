@@ -11,6 +11,8 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 
 ### Added
 
+- `Transaction::matched_fields_bytes`: the names `matched_fields` gives, as
+  the bytes the request carried, for a name that is not UTF-8.
 - `CompileOptions::unknown_matched_var`, which `CORAZA` selects: a match that
   has no variable gives `MATCHED_VAR` and `MATCHED_VAR_NAME` their values, as
   in Coraza, which runs a `SecAction` and a `SecMarker` as rules that match

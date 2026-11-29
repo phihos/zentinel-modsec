@@ -22,6 +22,7 @@ use crate::engine::intervention::{Intervention, RuleMessage};
 use crate::engine::operand_macro;
 use crate::engine::phase::Phase;
 use crate::engine::ruleset::{CompiledRule, CompiledRuleset};
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 /// The records the embedding application asked for.
@@ -314,6 +315,14 @@ impl Transaction {
                 (id, name.as_str())
             })
         })
+    }
+
+    /// What [`matched_fields`](Self::matched_fields) gives, each name as the
+    /// bytes the request carried: a name that is not UTF-8 holds a stand-in
+    /// character for each such byte as text.
+    pub fn matched_fields_bytes(&self) -> impl Iterator<Item = (Option<&str>, Cow<'_, [u8]>)> {
+        self.matched_fields()
+            .map(|(id, name)| (id, crate::bytes::request_bytes(name)))
     }
 
     /// The status the transaction would have been answered with, had the
