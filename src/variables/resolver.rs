@@ -575,7 +575,10 @@ impl<'a> VariableResolver<'a> {
             VariableName::UniqueId if !request.unique_id.is_empty() => {
                 scalar(visit, "UNIQUE_ID", &request.unique_id)
             }
-            VariableName::ReqBodyProcessor if !request.body_processor.is_empty() => {
+            VariableName::ReqBodyProcessor
+                if !request.body_processor.is_empty()
+                    || request.unselected_body_processor_is_empty =>
+            {
                 scalar(visit, "REQBODY_PROCESSOR", &request.body_processor)
             }
 

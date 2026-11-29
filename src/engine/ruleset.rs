@@ -341,7 +341,9 @@ pub struct CompileOptions {
     /// selected for it: no body is read as a form because nothing else fits,
     /// and `REQUEST_BODY` holds the body only after the URLENCODED or RAW
     /// processor, which `ctl:forceRequestBodyVariable=On` selects for a body
-    /// without one.
+    /// without one. `REQBODY_PROCESSOR` has a value while none is selected,
+    /// the empty one, so that a rule can ask for a request without a
+    /// processor (`REQBODY_PROCESSOR "!@rx URLENCODED|..."`, CRS 901340).
     pub coraza_body_policy: bool,
     /// Keep `ctl:auditEngine` and `ctl:auditLogParts` for the embedding
     /// application, which writes the audit log

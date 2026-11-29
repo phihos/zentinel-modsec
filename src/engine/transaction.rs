@@ -336,6 +336,7 @@ impl Transaction {
         };
         // Coraza shows a body only once its phase selected it.
         tx.request.body_withheld = tx.ruleset.options().coraza_body_policy;
+        tx.request.unselected_body_processor_is_empty = tx.ruleset.options().coraza_body_policy;
         tx.controls
             .keep_audit_controls(tx.ruleset.options().audit_controls);
         tx.response.body_withheld = tx.ruleset.options().coraza_body_policy;

@@ -64,6 +64,9 @@ pub struct RequestData {
     /// (`MULTIPART`, `URLENCODED`, `JSON`, or empty when none ran). Backs
     /// `REQBODY_PROCESSOR`.
     pub body_processor: String,
+    /// Whether `REQBODY_PROCESSOR` has a value, the empty one, while no
+    /// processor is selected (`CompileOptions::coraza_body_policy`).
+    pub unselected_body_processor_is_empty: bool,
     /// Why the body processor could not process the body, if it failed.
     ///
     /// Backs `REQBODY_ERROR` (1 when set, 0 otherwise) and

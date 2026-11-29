@@ -52,6 +52,28 @@ fn unknown_or_missing_type_does_not_implicitly_parse_a_form() {
     }
 }
 
+/// CRS 901340 asks for the body of a request no processor was selected for.
+#[test]
+fn a_request_without_a_processor_has_an_empty_processor_name() {
+    let config = format!(
+        r#"SecRule REQBODY_PROCESSOR "!@rx (?:URLENCODED|MULTIPART|XML|JSON)" \
+    "id:1,phase:1,pass,ctl:forceRequestBodyVariable=On"
+SecRule &REQBODY_PROCESSOR "@eq 1" "id:2,phase:1,pass"
+SecRule REQBODY_PROCESSOR "@streq" "id:3,phase:1,pass"
+{TARGETS}"#
+    );
+    for content_type in [None, Some("text/plain")] {
+        let tx = run(&config, content_type, b"key=value");
+        assert_eq!(
+            tx.matched_rules(),
+            ["1", "2", "3", "10", "11", "12", "13"],
+            "{content_type:?}"
+        );
+    }
+    let tx = run(&config, Some("application/x-www-form-urlencoded"), b"k=v");
+    assert_eq!(tx.matched_rules(), ["2", "12", "13"]);
+}
+
 #[test]
 fn force_body_variable_uses_urlencoded_for_unknown_types_as_in_coraza_3_8_1() {
     let config =
