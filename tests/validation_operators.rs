@@ -67,6 +67,7 @@ fn encoding_validators_agree_on_text_and_keep_binary_validation() {
             assert_eq!(text.matched, bytes.matched);
             assert_eq!(text.matched_value, bytes.matched_value);
         }
+        assert!(!ValidateUtf8EncodingOperator.execute(text).matched);
     }
     assert!(
         ValidateUtf8EncodingOperator

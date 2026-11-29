@@ -29,7 +29,12 @@ fn byte_comparisons_use_original_bytes() {
         (OperatorName::UnconditionalMatch, "", &b"\xff"[..], true),
         (OperatorName::NoMatch, "", &b"\xff"[..], false),
         (OperatorName::ValidateUtf8Encoding, "", &b"\xff"[..], true),
-        (OperatorName::ValidateUtf8Encoding, "", &b"valid"[..], false),
+        (
+            OperatorName::ValidateUtf8Encoding,
+            "",
+            &b"\0valid"[..],
+            false,
+        ),
         (OperatorName::ValidateUrlEncoding, "", &b"\xff%0X"[..], true),
         (
             OperatorName::ValidateUrlEncoding,
