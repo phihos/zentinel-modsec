@@ -11,7 +11,7 @@ mod resolver;
 mod response;
 mod tx;
 
-pub use collection::{Collection, HashMapCollection, MutableCollection};
+pub use collection::{ByteCollection, BytePair, Collection, HashMapCollection, MutableCollection};
 pub use key_regex::KeyRegex;
 pub use multipart::MultipartFlags;
 pub use request::RequestData;

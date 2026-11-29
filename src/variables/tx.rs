@@ -1,6 +1,6 @@
 //! TX (transaction) collection.
 
-use super::collection::{Collection, HashMapCollection, MutableCollection};
+use super::collection::{ByteCollection, Collection, HashMapCollection, MutableCollection};
 use super::KeyRegex;
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -192,6 +192,38 @@ impl TxCollection {
             .chain(self.data.iter_regex(pattern))
     }
 
+    /// The values of the variable these key bytes spell, matched without
+    /// regard to ASCII case, as [`TxCollection::values`] returns them: as
+    /// text, a byte that is not UTF-8 as its stand-in.
+    /// [`ByteCollection::get_bytes`] returns them as bytes.
+    pub fn values_bytes(&self, key: &[u8]) -> &[String] {
+        self.values(&crate::bytes::text_cow(key))
+    }
+
+    /// Set a variable, its key and value given as bytes. Bytes that are not
+    /// UTF-8 are kept ([`ByteCollection`] reads them back).
+    pub fn set_bytes(&mut self, key: impl AsRef<[u8]>, value: impl AsRef<[u8]>) {
+        self.set(
+            crate::bytes::text(key.as_ref()),
+            crate::bytes::text(value.as_ref()),
+        );
+    }
+
+    /// Delete the variable these key bytes spell.
+    pub fn delete_bytes(&mut self, key: &[u8]) {
+        self.delete(&crate::bytes::text_cow(key));
+    }
+
+    /// Add `amount` to the variable these key bytes spell.
+    pub fn increment_bytes(&mut self, key: &[u8], amount: i64) {
+        self.increment(&crate::bytes::text_cow(key), amount);
+    }
+
+    /// Subtract `amount` from the variable these key bytes spell.
+    pub fn decrement_bytes(&mut self, key: &[u8], amount: i64) {
+        self.decrement(&crate::bytes::text_cow(key), amount);
+    }
+
     /// Note what became of the shared variable at `position`.
     fn change(&mut self, position: usize, change: Change) {
         match self
@@ -250,6 +282,9 @@ impl Collection for TxCollection {
     }
 }
 
+/// Keys are matched without regard to ASCII case, as by the text accessors.
+impl ByteCollection for TxCollection {}
+
 impl MutableCollection for TxCollection {
     fn set(&mut self, key: String, value: String) {
         match normalize(&key) {
@@ -283,6 +318,29 @@ impl MutableCollection for TxCollection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn byte_keys_fold_ascii_case_and_keep_bytes_that_are_not_utf8() {
+        let mut tx = TxCollection::new();
+        tx.set_bytes(&b"KEY_\xff"[..], &b"\xff"[..]);
+        tx.set("Count".to_string(), "2".to_string());
+        tx.increment_bytes(b"COUNT", 2);
+        tx.decrement_bytes(b"Count", 1);
+        assert_eq!(tx.get_bytes(b"key_\xff").unwrap(), [&b"\xff"[..]]);
+        assert_eq!(tx.get_bytes(b"KEY_\xff").unwrap(), [&b"\xff"[..]]);
+        assert_eq!(tx.values_bytes(b"Key_\xff"), ["\u{f7ff}"]);
+        assert!(tx.get_bytes(b"key_\\xff").is_none());
+        assert_eq!(tx.get_bytes(b"count").unwrap(), [&b"3"[..]]);
+        assert_eq!(
+            tx.all_bytes(),
+            [
+                (b"key_\xff"[..].into(), b"\xff"[..].into()),
+                (b"count"[..].into(), b"3"[..].into())
+            ]
+        );
+        tx.delete_bytes(b"Key_\xff");
+        assert_eq!(tx.all(), [("count", "3")]);
+    }
 
     fn sample() -> TxCollection {
         let mut tx = TxCollection::new();

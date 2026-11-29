@@ -2,6 +2,7 @@
 
 use super::KeyRegex;
 use indexmap::IndexMap;
+use std::borrow::Cow;
 
 /// A collection of key-value pairs.
 pub trait Collection: Send + Sync {
@@ -19,6 +20,42 @@ pub trait Collection: Send + Sync {
 
     /// Count items with specific key.
     fn count_key(&self, key: &str) -> usize;
+}
+
+/// A key and a value of a collection as the bytes a request carried.
+pub type BytePair<'a> = (Cow<'a, [u8]>, Cow<'a, [u8]>);
+
+/// Byte access to a collection.
+///
+/// A request can carry bytes that are not UTF-8. A collection keeps each of
+/// them in its text as a stand-in character (U+F780..=U+F7FF), which is what
+/// the text accessors of [`Collection`] show; these read the stand-ins back
+/// and return what the request carried. Keys and values that are UTF-8 are
+/// borrowed.
+pub trait ByteCollection: Collection {
+    /// Every key and value, in insertion order.
+    fn all_bytes(&self) -> Vec<BytePair<'_>> {
+        self.all()
+            .into_iter()
+            .map(|(key, value)| {
+                (
+                    crate::bytes::request_bytes(key),
+                    crate::bytes::request_bytes(value),
+                )
+            })
+            .collect()
+    }
+
+    /// The values under these key bytes.
+    fn get_bytes(&self, key: &[u8]) -> Option<Vec<Cow<'_, [u8]>>> {
+        let values = self.get(&crate::bytes::text_cow(key))?;
+        Some(
+            values
+                .into_iter()
+                .map(crate::bytes::request_bytes)
+                .collect(),
+        )
+    }
 }
 
 /// A mutable collection (TX, SESSION, etc.).
@@ -98,6 +135,28 @@ impl HashMapCollection {
         }
     }
 
+    /// Add a value to a key, both given as bytes. Bytes that are not UTF-8
+    /// are kept ([`ByteCollection`] reads them back).
+    pub fn add_bytes(&mut self, key: impl AsRef<[u8]>, value: impl AsRef<[u8]>) {
+        self.add(
+            crate::bytes::text(key.as_ref()),
+            crate::bytes::text(value.as_ref()),
+        );
+    }
+
+    /// Replace the values of a key with one value, both given as bytes.
+    pub fn set_bytes(&mut self, key: impl AsRef<[u8]>, value: impl AsRef<[u8]>) {
+        self.set(
+            crate::bytes::text(key.as_ref()),
+            crate::bytes::text(value.as_ref()),
+        );
+    }
+
+    /// Delete a key given as bytes.
+    pub fn delete_bytes(&mut self, key: &[u8]) {
+        self.delete(&crate::bytes::text_cow(key));
+    }
+
     /// Clear all data.
     pub fn clear(&mut self) {
         self.data.clear();
@@ -116,6 +175,14 @@ impl HashMapCollection {
     /// when the key is absent, where [`Collection::get`] returns `None`.
     pub fn values(&self, key: &str) -> &[String] {
         self.data.get(key).map_or(&[], MemberValues::as_slice)
+    }
+
+    /// The values stored under the key these bytes spell, as
+    /// [`HashMapCollection::values`] returns them: as text, a byte that is
+    /// not UTF-8 as its stand-in. [`ByteCollection::get_bytes`] returns them
+    /// as bytes.
+    pub fn values_bytes(&self, key: &[u8]) -> &[String] {
+        self.values(&crate::bytes::text_cow(key))
     }
 
     /// The key and values at `position` in insertion order.
@@ -196,6 +263,8 @@ impl Collection for HashMapCollection {
     }
 }
 
+impl ByteCollection for HashMapCollection {}
+
 impl MutableCollection for HashMapCollection {
     fn set(&mut self, key: String, value: String) {
         self.data.insert(key, MemberValues::One(value));
@@ -269,6 +338,28 @@ mod tests {
         // Keys are case-sensitive, and a missing key has no values.
         assert!(c.values("B").is_empty());
         assert_eq!(c.get("B"), None);
+    }
+
+    #[test]
+    fn bytes_that_are_not_utf8_are_kept_and_read_back() {
+        let mut c = HashMapCollection::new();
+        c.add_bytes(&b"k\xff"[..], &b"v\xfe"[..]);
+        c.add("k\\xff".to_string(), "text".to_string());
+        assert_eq!(c.get_bytes(b"k\xff").unwrap(), [&b"v\xfe"[..]]);
+        assert_eq!(c.values_bytes(b"k\xff"), ["v\u{f7fe}"]);
+        assert_eq!(c.get("k\\xff"), Some(vec!["text"]));
+        let all = c.all_bytes();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0], (b"k\xff"[..].into(), b"v\xfe"[..].into()));
+        assert_eq!(all[1], (b"k\\xff"[..].into(), b"text"[..].into()));
+        assert!(matches!(all[1], (Cow::Borrowed(_), Cow::Borrowed(_))));
+        // The text accessors show each such byte as its stand-in.
+        assert_eq!(c.all()[0], ("k\u{f7ff}", "v\u{f7fe}"));
+        c.set_bytes(&b"k\xff"[..], "new");
+        c.delete_bytes(b"k\\xff");
+        let all = c.all_bytes();
+        assert_eq!(all, [(b"k\xff"[..].into(), b"new"[..].into())]);
+        assert!(c.get_bytes(b"missing").is_none());
     }
 
     #[test]
