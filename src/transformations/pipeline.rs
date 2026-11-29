@@ -1,6 +1,6 @@
 //! Transformation pipeline.
 
-use super::{create_transformation, Transformation};
+use super::{create_coraza_transformation, create_transformation, Transformation};
 use crate::error::Result;
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -39,6 +39,25 @@ impl TransformationPipeline {
 
     /// Create a pipeline from transformation names.
     pub fn from_names(names: &[String]) -> Result<Self> {
+        Self::named(names, create_transformation)
+    }
+
+    /// Create a pipeline of the transformations Coraza has under the names
+    /// ([`create_coraza_transformation`]).
+    ///
+    /// Coraza transforms bytes, and so does this pipeline, as any other: a
+    /// decoder or a digest hands the next transformation its bytes whether
+    /// or not they are UTF-8, so [`apply`](Self::apply) on `%ff` through
+    /// `urlDecode` and `hexEncode` is `ff`, and through `sha1` and
+    /// `hexEncode` the digest in hexadecimal.
+    pub fn coraza(names: &[String]) -> Result<Self> {
+        Self::named(names, create_coraza_transformation)
+    }
+
+    fn named(
+        names: &[String],
+        create: fn(&str) -> Result<Arc<dyn Transformation>>,
+    ) -> Result<Self> {
         let mut transformations = Vec::new();
 
         for name in names {
@@ -48,8 +67,7 @@ impl TransformationPipeline {
                 continue;
             }
 
-            let t = create_transformation(name)?;
-            transformations.push(t);
+            transformations.push(create(name)?);
         }
 
         Ok(Self { transformations })

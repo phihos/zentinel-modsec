@@ -1,9 +1,11 @@
 //! Transformation functions for ModSecurity.
 
+mod coraza;
 mod decode;
 mod encode;
 mod normalize;
 mod pipeline;
+mod unicode_bestfit;
 
 pub use decode::*;
 pub use encode::*;
@@ -105,6 +107,42 @@ pub fn create_transformation(name: &str) -> Result<Arc<dyn Transformation>> {
         _ => Err(Error::UnknownTransformation {
             name: name.to_string(),
         }),
+    }
+}
+
+/// Create the transformation Coraza has under a name.
+///
+/// It is the one [`create_transformation`] gives, except for
+///
+/// - `urlDecodeUni`: a `%uHHHH` escape is one byte, the ASCII character
+///   Coraza's best-fit table (code page 20127) maps the code point to, or
+///   else its low byte (`%u2018` is `'`, `%u4e00` is a NUL), where the code
+///   point otherwise stays the character it names;
+/// - `base64Decode`: what decodes up to the first byte that is no base64
+///   digit is kept, digits that do not fill a group included (`YQ` is `a`),
+///   where a value that is not base64 throughout otherwise stays as it is;
+/// - `base64DecodeExt`: decoding ends at the first padding character,
+///   where the digits after it are otherwise decoded too;
+/// - `cssDecode`: an escape is its character in UTF-8 (`\ff` is the two
+///   bytes of `ÿ`, not the byte 0xFF), and U+FFFD for `\0` or a number that
+///   is no character;
+/// - `jsDecode`: `\uHHHH` is one byte, the low byte of the code point, and
+///   so is `\u{H...}`, which is otherwise no escape;
+/// - `md5`, `sha1`, `sha256`: the digest as its bytes, not written in
+///   hexadecimal;
+/// - `compressWhitespace`: whitespace is the ASCII whitespace, U+0085 and
+///   U+00A0, and a byte 0xA0 outside a character, but no other Unicode
+///   space (U+2003 stays);
+/// - `normalizePath`, `normalizePathWin`: the path as Go's `filepath.Clean`
+///   leaves it, with the separator the value ended in, so `/` is `//`.
+///
+/// Each reads the bytes of a value and gives Coraza's bytes: as text, a
+/// byte that is not UTF-8 is its stand-in character, which the next
+/// transformation and the operator read back as the byte.
+pub fn create_coraza_transformation(name: &str) -> Result<Arc<dyn Transformation>> {
+    match coraza::create(name) {
+        Some(transformation) => Ok(transformation),
+        None => create_transformation(name),
     }
 }
 

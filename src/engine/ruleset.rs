@@ -396,6 +396,17 @@ pub struct CompileOptions {
     /// A pattern expanded from a macro at each evaluation is compiled as
     /// without this option.
     pub byte_regex: bool,
+    /// Transform as Coraza does
+    /// ([`create_coraza_transformation`](crate::transformations::create_coraza_transformation)
+    /// lists every difference): `urlDecodeUni` maps a `%uHHHH` escape to
+    /// one byte through Coraza's best-fit table, `base64Decode` and
+    /// `base64DecodeExt` keep what decodes up to the first padding or
+    /// foreign character, `cssDecode` writes an escape as UTF-8, `jsDecode`
+    /// reads `\u{...}` and keeps the low byte of a code point, `md5`,
+    /// `sha1` and `sha256` give the digest as bytes, `compressWhitespace`
+    /// takes the whitespace of Latin-1 only, and `normalizePath` cleans a
+    /// path as Go does.
+    pub coraza_transformations: bool,
 }
 
 impl CompileOptions {
@@ -422,6 +433,7 @@ impl CompileOptions {
         coraza_validation_operators: true,
         xss_match_reports_nothing: true,
         byte_regex: true,
+        coraza_transformations: true,
     };
 
     /// The operator these options have in place of the one `name` and
@@ -462,6 +474,16 @@ impl CompileOptions {
                 Some(Arc::new(operator))
             }
             _ => None,
+        }
+    }
+
+    /// The pipeline of the transformations these options select for the
+    /// names.
+    fn transformations(self, names: &[String]) -> Result<TransformationPipeline> {
+        if self.coraza_transformations {
+            TransformationPipeline::coraza(names)
+        } else {
+            TransformationPipeline::from_names(names)
         }
     }
 }
@@ -617,7 +639,7 @@ impl CompiledRuleset {
                     let id = extract_id(&rule.actions);
                     let is_chain = has_chain(&rule.actions);
 
-                    let transformations = extract_transformations(&rule.actions)?;
+                    let transformations = extract_transformations(&rule.actions, options)?;
 
                     report_unimplemented_variables(&rule.variables, &id);
                     report_invalid_key_regexes(&rule.variables, &id);
@@ -708,7 +730,7 @@ impl CompiledRuleset {
                         _ => extract_phase(&sec_action.actions),
                     };
                     let id = extract_id(&sec_action.actions);
-                    let transformations = extract_transformations(&sec_action.actions)?;
+                    let transformations = extract_transformations(&sec_action.actions, options)?;
                     diagnostics.actions(&sec_action.actions);
 
                     // Create a rule with unconditional match operator
@@ -1688,7 +1710,10 @@ fn has_chain(actions: &[Action]) -> bool {
 }
 
 /// Extract and compile transformation pipeline.
-fn extract_transformations(actions: &[Action]) -> Result<TransformationPipeline> {
+fn extract_transformations(
+    actions: &[Action],
+    options: CompileOptions,
+) -> Result<TransformationPipeline> {
     let mut names = Vec::new();
     for action in actions {
         if let Action::Transformation(t) = action {
@@ -1698,7 +1723,7 @@ fn extract_transformations(actions: &[Action]) -> Result<TransformationPipeline>
     if names.is_empty() {
         Ok(TransformationPipeline::new())
     } else {
-        TransformationPipeline::from_names(&names)
+        options.transformations(&names)
     }
 }
 

@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use zentinel_modsec::transformations::{
-    create_transformation, Transformation, TransformationPipeline,
+    create_coraza_transformation, create_transformation, Transformation, TransformationPipeline,
 };
 
 fn transformed(name: &str, input: &[u8]) -> Vec<u8> {
@@ -409,4 +409,128 @@ fn every_transformation_accepts_arbitrary_bytes() {
             }
         }
     }
+}
+
+/// What Coraza's decoders, encoders and digests make of the same values.
+#[test]
+fn coraza_decoders_return_the_bytes_coraza_does() {
+    for (name, input, expected) in [
+        ("urlDecode", &b"%FF%00+%2B"[..], &b"\xff\0 +"[..]),
+        ("urlDecodeUni", &b"%FF%uFF1C+%2B"[..], &b"\xff< +"[..]),
+        ("hexDecode", &b"ff0080"[..], &b"\xff\0\x80"[..]),
+        ("base64Decode", &b"/wCA"[..], &b"\xff\0\x80"[..]),
+        ("base64DecodeExt", &b"_wCA"[..], &b"\xff\0\x80"[..]),
+        ("jsDecode", &b"\\xff\\x00\\uFF1C"[..], &b"\xff\0<"[..]),
+        (
+            "cssDecode",
+            &b"\\ff \\00 \\ff1c"[..],
+            &b"\xc3\xbf\xef\xbf\xbd<"[..],
+        ),
+        ("escapeSeqDecode", &b"\\xff\\000\\\""[..], &b"\xff\0\""[..]),
+        ("sqlHexDecode", &b"0xff0080"[..], &b"\xff\0\x80"[..]),
+        (
+            "htmlEntityDecode",
+            &b"\xff&lt;script&gt;\0"[..],
+            &b"\xff<script>\0"[..],
+        ),
+        ("lowercase", &b"A\xffZ"[..], &b"a\xffz"[..]),
+        ("length", &b"\xff\0"[..], &b"2"[..]),
+        ("urlEncode", &b"A z+*.,_-"[..], &b"A+z%2b*%2e%2c%5f%2d"[..]),
+    ] {
+        assert_eq!(
+            create_coraza_transformation(name)
+                .unwrap()
+                .transform_bytes(input)
+                .unwrap()
+                .as_ref(),
+            expected,
+            "{name}"
+        );
+    }
+    assert_eq!(
+        create_coraza_transformation("md5")
+            .unwrap()
+            .transform_bytes(b"hello")
+            .unwrap()
+            .as_ref(),
+        &hex::decode("5d41402abc4b2a76b9719d911017c592").unwrap()
+    );
+}
+
+/// A pipeline of Coraza's transformations hands the bytes of a decoder or a
+/// digest to the next stage, for text as for bytes.
+#[test]
+fn a_coraza_pipeline_keeps_bytes_between_its_stages() {
+    let pipeline = |names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+        TransformationPipeline::coraza(&names).unwrap()
+    };
+    for (names, input, expected) in [
+        (&["urlDecode", "hexEncode"][..], "%ff+%41", "ff2041"),
+        (
+            &["urlDecodeUni", "lowercase", "hexEncode"],
+            "%FF%u00C9A",
+            "ff6561",
+        ),
+        (
+            &["sha1", "hexEncode"],
+            "hello",
+            "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d",
+        ),
+        (
+            &["md5", "base64Encode"],
+            "hello",
+            "XUFAKrxLKna5cZ2REBfFkg==",
+        ),
+        (&["base64Decode", "hexEncode"], "/wCA", "ff0080"),
+        (
+            &["lowercase", "urlDecode", "none", "uppercase"],
+            "%ffa",
+            "%FFA",
+        ),
+        (&["lowercase", "jsDecode"], r"A\U0041\u0041", "aAA"),
+        (&["urlDecodeUni", "compressWhitespace"], "a%20%09b", "a b"),
+        (&["trim", "lowercase"], " ABC ", "abc"),
+    ] {
+        let pipeline = pipeline(names);
+        assert_eq!(pipeline.apply(input), expected, "{names:?}");
+        assert_eq!(
+            pipeline.apply_bytes(input.as_bytes()).unwrap().as_ref(),
+            expected.as_bytes(),
+            "{names:?}"
+        );
+    }
+    // As text, a byte of the result that is not UTF-8 is its stand-in.
+    let decode = pipeline(&["urlDecode", "lowercase"]);
+    assert_eq!(decode.apply("A%ffB"), "a\u{f7ff}b");
+    assert_eq!(decode.apply_bytes(b"A%ffB").unwrap().as_ref(), b"a\xffb");
+    assert!(matches!(decode.apply("plain"), Cow::Borrowed(_)));
+    // The default pipeline reads text between its stages.
+    let names: Vec<String> = ["sha1", "hexEncode"].map(String::from).to_vec();
+    assert_eq!(
+        TransformationPipeline::from_names(&names)
+            .unwrap()
+            .apply("hello")
+            .len(),
+        80
+    );
+}
+
+#[test]
+fn url_encode_uses_form_encoding_on_text_and_original_bytes() {
+    let encode = create_transformation("urlEncode").unwrap();
+    let decode = create_transformation("urlDecode").unwrap();
+    for (input, encoded) in [
+        ("A z+*.,_-", "A+z%2b*%2e%2c%5f%2d"),
+        ("café", "caf%c3%a9"),
+        ("", ""),
+    ] {
+        assert_eq!(encode.transform(input), encoded);
+        assert_eq!(
+            encode.transform_bytes(input.as_bytes()).unwrap().as_ref(),
+            encoded.as_bytes()
+        );
+        assert_eq!(decode.transform(encoded), input);
+    }
+    assert!(matches!(encode.transform("Az09*"), Cow::Borrowed(_)));
 }
