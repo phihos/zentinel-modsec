@@ -213,6 +213,14 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 
 ### Changed
 
+- An XML request body with an attribute that is not well-formed is a request
+  body error (`REQBODY_ERROR`), as it is for libxml2: a value without quotes
+  (`<a x=1>`), an attribute without a value, an attribute given twice, or a
+  quote that is not closed. Such an attribute was left out and the rest of
+  the body read. With `CompileOptions::coraza_body_variables` a value of name
+  characters without quotes, an attribute without a value and a repeated
+  attribute are read, as Go's `encoding/xml` reads them when it is not
+  strict.
 - **A count is reported under its target, not under `&Args`.** A match on `&ARGS` or `&TX:score` named the variable by the engine's own variant behind an ampersand (`&Args`, `&Tx`, `&MatchedVars`) in `MATCHED_VAR_NAME`, match data and matched fields. It is named as ModSecurity v3 names it: `ARGS`, `TX:score`, and `TX:regex(^score)` for a key selected with a regular expression.
 - `CompileOptions::case_sensitive_key_regex` compares only the keys of the argument collections case-sensitively, as Coraza does. It applied to every collection but `TX`, so `REQUEST_HEADERS:/^X-Probe$/` selected nothing from headers stored in lower case.
 - `setsid`, `setuid`, `deprecatevar`, `exec`, `append` and `prepend` parse to their own `DataAction`, and `proxy`, `pause` and `xmlns` to the new `Action::Unsupported`. They were parsed as `noauditlog`, which replaced an `auditlog` of the same rule in the action list an application reads. None of them is executed, as before.

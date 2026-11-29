@@ -75,6 +75,38 @@ fn namespace_declaration_values_remain_visible_to_xml_attribute_rules() {
 }
 
 #[test]
+fn an_attribute_without_quotes_is_read_when_its_value_is_a_name() {
+    // Go's encoding/xml, not strict, takes a value of name characters
+    // without quotes, an attribute twice and an attribute without a value.
+    let rules = r#"SecRuleEngine DetectionOnly
+SecRule REQBODY_ERROR "!@eq 0" "id:200002,phase:2,pass"
+SecRule XML://@* "@rx ^(?:valid-name|1|a_b:c|)$" "id:1,phase:2,pass,setvar:tx.read=+1"
+SecRule TX:read "@eq 5" "id:2,phase:2,pass""#;
+    let tx = transaction(
+        rules,
+        "/",
+        "text/xml",
+        br#"<a x=valid-name y="1" z=1 x=a_b:c><b p:x>t</b></a>"#,
+    );
+    assert_eq!(tx.matched_rules(), ["1", "2"]);
+
+    for body in [
+        &br#"<a x=\"1\">t</a>"#[..],
+        b"<a x=1.5>t</a>",
+        b"<a x=a&amp;b>t</a>",
+        br#"<a x="1>t</a>"#,
+        b"<a x=>t</a>",
+    ] {
+        let tx = transaction(rules, "/", "text/xml", body);
+        assert!(
+            tx.matched_rules().iter().any(|id| id == "200002"),
+            "{}",
+            String::from_utf8_lossy(body)
+        );
+    }
+}
+
+#[test]
 fn xml_markup_does_not_create_arguments_but_real_query_arguments_remain() {
     let rules = r#"SecRuleEngine DetectionOnly
 SecRule ARGS "@streq attack" "id:1,phase:2,pass"

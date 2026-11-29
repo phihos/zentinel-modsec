@@ -321,7 +321,11 @@ pub struct CompileOptions {
     /// read the body. An array of a JSON body that is not empty has its
     /// length as an argument under its own path, after its members
     /// (`json.tags` = 2 after `json.tags.0` and `json.tags.1`), and a JSON
-    /// body that is one scalar is read as an array of it (`json.0`).
+    /// body that is one scalar is read as an array of it (`json.0`). An XML
+    /// attribute may be written as Go's `encoding/xml` accepts it when it is
+    /// not strict: with a value of name characters without quotes
+    /// (`<a x=1>`), without a value, or twice. By default each is a request
+    /// body error, as it is for libxml2.
     pub coraza_body_variables: bool,
     /// Extract from a multipart body what Coraza does: `FILES` and
     /// `FILES_NAMES` without keys, `FILES_SIZES` keyed by filename,

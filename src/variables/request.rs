@@ -599,7 +599,33 @@ impl RequestData {
                     path.push(decode_name(e.name().as_ref()));
                     text.push(String::new());
 
-                    for attr in e.attributes().flatten() {
+                    // An attribute that is not well-formed makes a document
+                    // libxml2 does not read. Go's `encoding/xml`, not strict,
+                    // reads more: a value of name characters without quotes,
+                    // an attribute without a value, which is read as an
+                    // empty one here, and an attribute twice.
+                    let mut attributes = if apart {
+                        e.html_attributes()
+                    } else {
+                        e.attributes()
+                    };
+                    attributes.with_checks(!apart);
+                    for attr in attributes {
+                        let attr = match attr {
+                            Ok(attr) if lenient_value(e.attributes_raw(), &attr.value) => attr,
+                            Ok(_) => {
+                                let msg = "XML parsing error: an attribute value without \
+                                           quotes is not a name"
+                                    .to_string();
+                                self.body_error = Some(msg.clone());
+                                return Err(msg);
+                            }
+                            Err(error) => {
+                                let msg = format!("XML parsing error: {error}");
+                                self.body_error = Some(msg.clone());
+                                return Err(msg);
+                            }
+                        };
                         let attr_name = decode_name(attr.key.as_ref());
                         // A namespace declaration (`xmlns`, `xmlns:p`) is
                         // document structure, not data (Namespaces in XML
@@ -776,6 +802,21 @@ fn resolve_entity(name: &str) -> Option<String> {
 /// rejecting a document over it when the payload is elsewhere.
 fn decode_name(raw: &[u8]) -> String {
     crate::bytes::text(raw)
+}
+
+/// Whether `value`, the value of an attribute among the attributes `tag` of
+/// a start tag, is one the reader that takes attributes without quotes
+/// accepts: in quotes, or of name characters alone, as `encoding/xml` reads
+/// an HTML attribute.
+fn lenient_value(tag: &[u8], value: &[u8]) -> bool {
+    // Where the value begins within the tag, which it borrows from. The
+    // value of an attribute that has none lies outside it.
+    let start = (value.as_ptr() as usize).wrapping_sub(tag.as_ptr() as usize);
+    let quote = start.checked_sub(1).and_then(|before| tag.get(before));
+    quote.is_some_and(|before| matches!(before, b'"' | b'\''))
+        || value
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'-'))
 }
 
 /// Whether an attribute's qualified name declares a namespace: `xmlns` itself
