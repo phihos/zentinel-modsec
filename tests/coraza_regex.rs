@@ -75,3 +75,28 @@ fn coraza_accepts_literal_braces_alongside_regex_syntax() {
     // Without the option such a brace is a syntax error and the rule is dead.
     assert!(!run("^cat{z$", "cat{z", CompileOptions::default()));
 }
+
+#[test]
+fn word_assertions_use_ascii_boundaries_in_unicode_patterns() {
+    let options = CompileOptions::CORAZA;
+    for (pattern, value, expected) in [
+        (r"\bword\b", "éwordλ", true),
+        (r"\bword\b", "sword", false),
+        (r"\Bword", "éword", false),
+        (r"\Bword", "_word", true),
+        (r"^\p{Greek}+\bword$", "λword", true),
+        (r"^\\\\bword$", r"\bword", true),
+    ] {
+        assert_eq!(run(pattern, value, options), expected, "{pattern} {value}");
+    }
+    // The default reads the same boundaries: it matches bytes, and a byte
+    // that is not ASCII is no word character.
+    let default = CompileOptions::default();
+    assert!(run(r"\bword\b", "éwordλ", default));
+    assert!(!run(r"\Bword", "éword", default));
+    // What differs is what a character is: one to Coraza, its bytes by
+    // default.
+    assert!(run("^.$", "é", options));
+    assert!(!run("^.$", "é", default));
+    assert!(run("^..$", "é", default));
+}

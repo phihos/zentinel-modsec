@@ -7,7 +7,7 @@ use crate::error::{Error, Result};
 use crate::operators::schema::SchemaOperator;
 use crate::operators::{
     compile_operator, compile_with_dataset, literal_braces, DetectXssUnreportedOperator,
-    DetectXssWholeNamespaceNamesOperator, NoMatchOperator, Operator, PmOperator,
+    DetectXssWholeNamespaceNamesOperator, NoMatchOperator, Operator, PmOperator, RegexOptions,
     ValidateByteRangeValueOperator, WholeIntegerOperator, WithinSubstringOperator,
 };
 use crate::parser::{
@@ -379,6 +379,23 @@ pub struct CompileOptions {
     /// matched portion), as Coraza does, where it otherwise reports the
     /// value, as ModSecurity does.
     pub xss_match_reports_nothing: bool,
+    /// Match `@rx` as Coraza's RE2 does, where it otherwise matches as PCRE
+    /// without UTF does. Both run over the bytes of a value.
+    ///
+    /// - A pattern whose byte escapes (`\xHH`, `\x{HH}`), decoded, are not
+    ///   UTF-8 names bytes, as every pattern does by default, but is
+    ///   compiled without the `s` and `m` flags, so its `.` stops at a line
+    ///   feed.
+    /// - Any other pattern names characters: `.` and a class match a whole
+    ///   character (`^.$` matches `é`), `\w`, `\d`, `\s` and case folding
+    ///   follow Unicode, and `\xe9` is the character U+00E9, where by
+    ///   default each is a byte or ASCII.
+    /// - `\b` and `\B` stay the ASCII word boundaries (`\bcaf\b` matches
+    ///   `café`).
+    ///
+    /// A pattern expanded from a macro at each evaluation is compiled as
+    /// without this option.
+    pub byte_regex: bool,
 }
 
 impl CompileOptions {
@@ -404,6 +421,7 @@ impl CompileOptions {
         phrase_match_reports_input: true,
         coraza_validation_operators: true,
         xss_match_reports_nothing: true,
+        byte_regex: true,
     };
 
     /// The operator these options have in place of the one `name` and
@@ -1431,6 +1449,10 @@ fn compile_operator_reporting(
         .uses_dataset()
         .then(|| datasets.get(&spec.argument).map(Vec::as_slice))
         .flatten();
+    let regex = RegexOptions {
+        multi_line: options.regex_dotall_multiline,
+        bytes: options.byte_regex,
+    };
     let compiled = if spec.name == OperatorName::Rx && options.literal_regex_arguments {
         compile_with_dataset(
             &OperatorSpec {
@@ -1438,10 +1460,10 @@ fn compile_operator_reporting(
                 ..spec.clone()
             },
             dataset,
-            options.regex_dotall_multiline,
+            regex,
         )
     } else {
-        compile_with_dataset(spec, dataset, options.regex_dotall_multiline)
+        compile_with_dataset(spec, dataset, regex)
     };
     match compiled {
         Ok(operator) => Ok((operator, spec.negated)),

@@ -45,6 +45,17 @@ pub struct RxOperator {
     requirements: MatchRequirements,
 }
 
+/// What a ruleset selects for its `@rx` patterns.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RegexOptions {
+    /// `^` and `$` also match at the line feeds within a value (`m`),
+    /// unless the pattern says otherwise.
+    pub multi_line: bool,
+    /// Match as Coraza's RE2 does
+    /// ([`ByteRxOperator`](super::ByteRxOperator)).
+    pub bytes: bool,
+}
+
 impl RxOperator {
     /// Create a new regex operator, validating the pattern's syntax.
     ///
@@ -216,7 +227,7 @@ fn starts_counted_repeat(after_brace: &str) -> bool {
 /// (CRS 942430 and its siblings spell the UTF-8 of `’` as
 /// `\x{e2}\x80[\x98\x99]`). The `regex` crate reads the braced form as the
 /// code point U+00E2 even with Unicode mode off, which is two bytes of UTF-8.
-fn byte_escapes(pattern: &str) -> std::borrow::Cow<'_, str> {
+pub(super) fn byte_escapes(pattern: &str) -> std::borrow::Cow<'_, str> {
     if !pattern.contains("\\x{") {
         return std::borrow::Cow::Borrowed(pattern);
     }

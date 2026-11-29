@@ -1,6 +1,7 @@
 //! Operator implementations for ModSecurity.
 
 mod byte_argument;
+mod byte_regex;
 mod comparison;
 mod detection;
 mod national_id;
@@ -13,6 +14,7 @@ mod traits;
 mod validation;
 
 pub use byte_argument::compile_operator_bytes;
+pub use byte_regex::ByteRxOperator;
 pub use comparison::{BeginsWithOperator, ContainsOperator, EndsWithOperator, StreqOperator};
 pub use comparison::{
     EqOperator, GeOperator, GtOperator, LeOperator, LtOperator, WholeIntegerOperator,
@@ -23,7 +25,7 @@ pub use detection::{
 };
 pub use national_id::ValidateNidOperator;
 pub use network::IpMatchOperator;
-pub(crate) use pattern::literal_braces;
+pub(crate) use pattern::{literal_braces, RegexOptions};
 pub use pattern::{PmOperator, RxOperator};
 pub use traits::{ByteOperatorResult, Operator, OperatorResult};
 pub use validation::{ValidateUrlEncodingOperator, ValidateUtf8EncodingOperator};
@@ -49,16 +51,15 @@ pub fn create_operator(name: OperatorName, argument: &str) -> Result<Arc<dyn Ope
 
 /// Create a compiled operator from a specification.
 pub fn compile_operator(spec: &OperatorSpec) -> Result<Arc<dyn Operator>> {
-    compile_with_dataset(spec, None, false)
+    compile_with_dataset(spec, None, RegexOptions::default())
 }
 
 /// Create a compiled operator, giving a dataset operator the records
-/// declared under the name in its argument, and compiling `@rx` with
-/// MULTILINE when `regex_multi_line` is set.
+/// declared under the name in its argument and `@rx` what `regex` selects.
 pub(crate) fn compile_with_dataset(
     spec: &OperatorSpec,
     dataset: Option<&[String]>,
-    regex_multi_line: bool,
+    regex: RegexOptions,
 ) -> Result<Arc<dyn Operator>> {
     let name = &spec.name;
     let argument = &spec.argument;
@@ -77,9 +78,12 @@ pub(crate) fn compile_with_dataset(
                 Ok(Arc::new(IpMatchOperator::from_dataset(records)))
             }
         }
+        OperatorName::Rx if regex.bytes => {
+            Ok(Arc::new(ByteRxOperator::with_options(argument, regex)?))
+        }
         OperatorName::Rx => Ok(Arc::new(RxOperator::with_multi_line(
             argument,
-            regex_multi_line,
+            regex.multi_line,
         )?)),
         OperatorName::Pm => Ok(Arc::new(PmOperator::new(argument)?)),
         OperatorName::PmFromFile | OperatorName::Pmf => {
