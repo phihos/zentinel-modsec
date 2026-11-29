@@ -27,6 +27,9 @@ regex = "1.10"
 # Syntax validation without building the automaton, so an invalid pattern is a
 # load error while compilation itself stays lazy.
 regex-syntax = "0.8"
+# Builds a regex from its syntax tree once the tree was rewritten. Already in
+# the tree through regex.
+regex-automata = { version = "0.4", default-features = false, features = ["meta", "syntax"] }
 aho-corasick = "1.1"
 # Substring search over raw bytes (multipart boundaries). Already in the tree
 # through regex and aho-corasick.

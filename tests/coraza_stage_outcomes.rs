@@ -25,7 +25,7 @@ use zentinel_modsec::ModSecurity;
 
 /// Stages whose outcome is the pinned one — exactly, so that a gain is
 /// acknowledged in the commit that causes it and a loss cannot pass.
-const MATCHING: usize = 5182;
+const MATCHING: usize = 5185;
 
 // --- corpus schema (only the fields this harness uses) ---------------------
 

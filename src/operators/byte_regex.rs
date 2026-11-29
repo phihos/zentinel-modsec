@@ -5,7 +5,7 @@ use super::requirements::MatchRequirements;
 use super::traits::{Operator, OperatorResult};
 use crate::error::{Error, Result};
 use once_cell::sync::OnceCell;
-use regex::bytes::Regex;
+use regex_automata::meta::Regex;
 use regex_syntax::hir::{Hir, HirKind, Look};
 use std::borrow::Cow;
 
@@ -28,9 +28,10 @@ use std::borrow::Cow;
 /// built at the first value that reaches it.
 pub struct ByteRxOperator {
     pattern: String,
-    /// The pattern with its word boundaries rewritten, printed from its
-    /// syntax tree: every flag is spelled out in it.
-    printed: String,
+    /// The pattern with its word boundaries rewritten. The regex is built
+    /// from the tree: printed as a pattern it would lose the group of a
+    /// repeated repetition (`(?:\d+)?` would read `\d+?`).
+    hir: Hir,
     compiled: OnceCell<Option<Regex>>,
     requirements: MatchRequirements,
 }
@@ -135,9 +136,9 @@ impl ByteRxOperator {
         let hir = ascii_word_boundaries(hir);
         Ok(Self {
             pattern: pattern.to_string(),
-            printed: hir.to_string(),
-            compiled: OnceCell::new(),
             requirements: MatchRequirements::of(&hir),
+            hir,
+            compiled: OnceCell::new(),
         })
     }
 
@@ -146,7 +147,14 @@ impl ByteRxOperator {
     fn regex(&self) -> Option<&Regex> {
         self.compiled
             .get_or_init(|| {
-                Regex::new(&self.printed)
+                // The limits `regex::bytes::Regex` builds a pattern with.
+                let config = Regex::config()
+                    .utf8_empty(false)
+                    .nfa_size_limit(Some(10 * (1 << 20)))
+                    .hybrid_cache_capacity(2 * (1 << 20));
+                Regex::builder()
+                    .configure(config)
+                    .build_from_hir(&self.hir)
                     .inspect_err(|error| {
                         tracing::error!(
                             pattern = %self.pattern,
@@ -172,20 +180,27 @@ impl Operator for ByteRxOperator {
         if self.requirements.rule_out(haystack) {
             return OperatorResult::no_match();
         }
-        let Some(captures) = self.regex().and_then(|regex| regex.captures(haystack)) else {
+        let Some(regex) = self.regex() else {
             return OperatorResult::no_match();
         };
+        let mut captures = regex.create_captures();
+        regex.captures(haystack, &mut captures);
+        if !captures.is_match() {
+            return OperatorResult::no_match();
+        }
         // Matched bytes back as text: a part of a character, or a byte that
         // is not UTF-8, as its stand-in (crate::bytes)
-        let text = |m: regex::bytes::Match<'_>| crate::bytes::text(m.as_bytes());
+        let group = |index| {
+            captures
+                .get_group(index)
+                .map(|span| crate::bytes::text(&haystack[span.range()]))
+        };
         OperatorResult {
             matched: true,
-            matched_value: captures.get(0).map(text),
+            matched_value: group(0),
             // A group that took no part is empty.
-            captures: captures
-                .iter()
-                .skip(1)
-                .map(|c| c.map(text).unwrap_or_default())
+            captures: (1..captures.group_len())
+                .map(|index| group(index).unwrap_or_default())
                 .collect(),
         }
     }
@@ -249,6 +264,24 @@ mod tests {
         assert!(rx("^[^a]$").execute("\u{2019}").matched);
         let default = super::super::RxOperator::new("^.$").unwrap();
         assert!(!default.execute("é").matched);
+    }
+
+    /// `(?:\d+)?` is a repetition of a repetition, which has no group of
+    /// its own in the syntax tree (CRS 920200).
+    #[test]
+    fn a_repeated_repetition_keeps_its_meaning() {
+        for (pattern, value, matched) in [
+            (r"^bytes=(?:\d+)?-", "bytes=-10", true),
+            (r"^(?:a+)?$", "", true),
+            (r"^(?:a*)+$", "aa", true),
+            (r"^(?:a+?)?b", "aab", true),
+            (r"^(?:a{2}){2}$", "aaa", false),
+            (r"\b(?:\d+)?-\b", "x 1-1", true),
+        ] {
+            assert_eq!(rx(pattern).execute(value).matched, matched, "{pattern}");
+        }
+        let lazy = rx(r"x(?:a+)?").execute("xaa");
+        assert_eq!(lazy.matched_value.as_deref(), Some("xaa"));
     }
 
     #[test]
