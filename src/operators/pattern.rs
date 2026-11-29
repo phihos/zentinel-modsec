@@ -89,6 +89,16 @@ impl RxOperator {
     /// match must not do so silently.
     #[inline]
     fn get_regex(&self) -> Option<&Regex> {
+        match self.compiled.get() {
+            Some(compiled) => compiled.as_ref(),
+            None => self.compile_regex(),
+        }
+    }
+
+    /// Compile the pattern at its first use.
+    #[cold]
+    #[inline(never)]
+    fn compile_regex(&self) -> Option<&Regex> {
         self.compiled
             .get_or_init(
                 || match compile(&self.pattern_str, self.unicode, self.multi_line) {
