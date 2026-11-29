@@ -132,12 +132,19 @@ impl RequestData {
 
         // The arguments of a target set before are not those of this one
         self.args_get.clear();
+        // Both engines cut the target at its first `?` and decode the path
+        // it is left with. Coraza reads that path as Go's net/url does.
+        let decode_path = if self.coraza_request_uri {
+            coraza_target_path
+        } else {
+            uri_decode
+        };
         if let Some((path, query)) = uri.split_once('?') {
-            self.path = uri_decode(path);
+            self.path = decode_path(path);
             self.query_string = query.to_string();
             self.parse_query_string(&self.query_string.clone());
         } else {
-            self.path = uri_decode(uri);
+            self.path = decode_path(uri);
             self.query_string.clear();
         }
     }
@@ -857,6 +864,16 @@ fn decoded_target_path(input: &[u8]) -> Option<Vec<u8>> {
         }
     }
     Some(decoded)
+}
+
+/// The path of a request target without its query as Coraza decodes it:
+/// the path after the authority of an absolute target, nothing for a target
+/// without a path, and the target as received for a malformed escape.
+fn coraza_target_path(raw_path: &str) -> String {
+    match decoded_target_path(&crate::bytes::request_bytes(raw_path)) {
+        Some(decoded) => crate::bytes::text_from_vec(decoded),
+        None => raw_path.to_string(),
+    }
 }
 
 /// `REQUEST_URI` as Coraza exposes it: the request target parsed and

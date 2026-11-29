@@ -279,8 +279,16 @@ impl<'a> VariableResolver<'a> {
             VariableName::RequestBasename => {
                 // Final path segment. ModSecurity splits on both separators, so
                 // a Windows-style path does not hide the basename.
-                let basename = self.request.path.rsplit(['/', '\\']).next().unwrap_or("");
-                scalar(visit, "REQUEST_BASENAME", basename)
+                let path = self.request.path.as_str();
+                let basename = path.rsplit(['/', '\\']).next().unwrap_or("");
+                // Coraza keeps the whole path of a target that ends in a
+                // separator.
+                let whole = basename.is_empty() && request.coraza_request_uri;
+                scalar(
+                    visit,
+                    "REQUEST_BASENAME",
+                    if whole { path } else { basename },
+                )
             }
             VariableName::ArgsCombinedSize => {
                 let size: usize = [&request.args_get, &request.args_post]
