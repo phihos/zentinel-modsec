@@ -62,7 +62,7 @@ fn encoders_and_digests_read_the_bytes() {
     for (name, input, expected) in [
         ("base64Encode", &b"\xff\0\x80"[..], &b"/wCA"[..]),
         ("hexEncode", b"\xff\0\x80", b"ff0080"),
-        ("urlEncode", b"a \xff", b"a%20%FF"),
+        ("urlEncode", b"a \xff", b"a+%ff"),
         ("length", b"\xff\0", b"2"),
         ("none", b"\xff\0", b"\xff\0"),
         ("md5", b"hello", b"5d41402abc4b2a76b9719d911017c592"),
@@ -78,7 +78,7 @@ fn encoders_and_digests_read_the_bytes() {
     }
     let every_byte: Vec<u8> = (0..=255).collect();
     let encoded = transformed("urlEncode", &every_byte);
-    assert!(encoded.ends_with(b"%FD%FE%FF"));
+    assert!(encoded.ends_with(b"%fd%fe%ff"));
     assert_eq!(transformed("urlDecode", &encoded), every_byte);
     assert_eq!(
         transformed("hexDecode", &transformed("hexEncode", &every_byte)),
