@@ -6,6 +6,7 @@ mod collection;
 mod json;
 mod key_regex;
 mod multipart;
+mod multipart_coraza;
 mod request;
 mod resolver;
 mod response;

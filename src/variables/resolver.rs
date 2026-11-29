@@ -352,6 +352,20 @@ impl<'a> VariableResolver<'a> {
                 selection,
                 false,
             ),
+            // Coraza stores these without a key, and names a match after the
+            // collection alone.
+            VariableName::Files | VariableName::FilesNames
+                if request.unkeyed_files && selection.is_none() =>
+            {
+                let (collection, name) = if name == VariableName::Files {
+                    (&request.files, "FILES")
+                } else {
+                    (&request.files_names, "FILES_NAMES")
+                };
+                for value in collection.values("") {
+                    scalar(visit, name, value.as_str());
+                }
+            }
             VariableName::Files => {
                 visit_collection(visit, &request.files, "FILES", selection, false)
             }

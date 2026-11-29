@@ -33,12 +33,20 @@ pub struct RequestData {
     pub multipart_part_headers: HashMapCollection,
     /// Uploaded files (key = part name, value = client-supplied filename),
     /// populated by the multipart body processor. Backs `FILES`/`FILES_NAMES`.
+    /// With [`Self::unkeyed_files`], every filename under the empty key.
     pub files: HashMapCollection,
     /// Size in bytes of each uploaded file (key = part name), populated by
     /// the multipart body processor. Backs `FILES_SIZES`.
     pub files_sizes: HashMapCollection,
     /// Total size in bytes of all uploaded files. Backs `FILES_COMBINED_SIZE`.
     pub files_combined_size: u64,
+    /// Part name of each uploaded file under the empty key, where
+    /// [`Self::unkeyed_files`] is set, and empty otherwise. Backs `FILES_NAMES`
+    /// there.
+    pub files_names: HashMapCollection,
+    /// `files` and `files_names` hold their values under the empty key, as
+    /// Coraza stores them ([`Self::parse_coraza_multipart_body`]).
+    pub(crate) unkeyed_files: bool,
     /// Name of every multipart part (key = value = part name). Backs
     /// `MULTIPART_NAME`.
     pub multipart_names: HashMapCollection,
@@ -250,6 +258,54 @@ impl RequestData {
         let parsed = !mp.flags.fatal;
         self.multipart = Some(mp.flags);
         parsed
+    }
+
+    /// [`parse_multipart_body`](Self::parse_multipart_body) for a Content-Type
+    /// value given as bytes. A byte that is not UTF-8 is no boundary
+    /// character, as in ModSecurity.
+    pub fn parse_multipart_body_bytes(&mut self, content_type: &[u8]) -> bool {
+        self.parse_multipart_body(&crate::bytes::text_cow(content_type))
+    }
+
+    /// Parse a `multipart/form-data` body into what Coraza extracts from it
+    /// (`super::multipart_coraza`), where that differs from ModSecurity:
+    /// `files` and `files_names` hold their values under the empty key,
+    /// `files_sizes` is keyed by filename, `files_combined_size` includes
+    /// form fields, part header names are in canonical capitalization,
+    /// parameters are read as quoted strings and RFC 2231 extended values, a
+    /// part without a name is kept under the empty name and quoted-printable
+    /// content is decoded.
+    ///
+    /// A body that is malformed or truncated is inspected as far as it can be
+    /// read, and reported through `multipart` (`MULTIPART_STRICT_ERROR`,
+    /// `MULTIPART_DUPLICATE_PART_HEADER`, `MULTIPART_INVALID_QUOTING`; the
+    /// other flags are not set) and `body_error`. Returns `false` when the
+    /// Content-Type names no usable boundary.
+    pub fn parse_coraza_multipart_body(&mut self, content_type: &[u8]) -> bool {
+        let parsed = super::multipart_coraza::parse(&self.body, content_type);
+        self.unkeyed_files = true;
+        self.multipart = Some(super::MultipartFlags {
+            // The one condition this reading reports: malformed, truncated
+            // or open to more than one reading
+            fatal: parsed.strict,
+            duplicate_part_header: parsed.duplicate,
+            invalid_quoting: parsed.invalid_quoting,
+            ..Default::default()
+        });
+        self.body_error = parsed.error;
+        if !parsed.has_boundary {
+            return false;
+        }
+        self.body_processor = "MULTIPART".to_string();
+        self.args_post = parsed.fields;
+        self.files = parsed.files;
+        self.files_names = parsed.file_names;
+        self.files_sizes = parsed.file_sizes;
+        self.files_combined_size = parsed.combined_size;
+        self.multipart_part_headers = parsed.headers;
+        self.multipart_names = parsed.names;
+        self.multipart_filenames = parsed.filenames;
+        true
     }
 
     /// Parse form body into args_post.

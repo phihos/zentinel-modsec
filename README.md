@@ -241,6 +241,10 @@ XML schema a load error instead.
 **Body processors:** URL-encoded forms, multipart (including
 `MULTIPART_PART_HEADERS`, `MULTIPART_NAME`, `MULTIPART_FILENAME`,
 `MULTIPART_STRICT_ERROR` and the other `MULTIPART_*` flags), JSON and XML.
+`CompileOptions::coraza_multipart` selects what Coraza extracts from a
+multipart body instead: `FILES` and `FILES_NAMES` without keys, `FILES_SIZES`
+keyed by filename, form fields counted in `FILES_COMBINED_SIZE`, RFC 2231
+parameters resolved and quoted-printable part content decoded.
 XML is read with `quick-xml`, which
 does not expand entities. XPath is not supported: `XML:/*` and `XML://@*`
 (every `XML:` target in stock CRS) resolve against the flattened body, and

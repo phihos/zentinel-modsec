@@ -41,6 +41,26 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   when a part repeated a header or a Content-Disposition parameter, which
   `MULTIPART_STRICT_ERROR` already counted. `RequestData` gains
   `multipart_names` and `multipart_filenames`.
+- `CompileOptions::coraza_multipart` extracts from a multipart body what
+  Coraza does, with a processor of its own (`src/variables/multipart_coraza.rs`)
+  in place of the one that follows ModSecurity v3. `FILES` and `FILES_NAMES`
+  hold their values without a key and name a match `FILES` or `FILES_NAMES`
+  alone, `FILES_SIZES` is keyed by filename, `FILES_COMBINED_SIZE` includes
+  the content of form fields, and part header names in
+  `MULTIPART_PART_HEADERS` are in canonical capitalization. A boundary counts
+  only at the start of a line; Content-Disposition parameters are read as
+  tokens and quoted strings, with RFC 2231 extended and continued parameters
+  (`filename*=`, `name*0=`) resolved and both readings of a filename listed;
+  a part without a name is kept under the empty name; a truncated body is
+  inspected as far as it goes; and a part with
+  `Content-Transfer-Encoding: quoted-printable` is decoded and loses that
+  header, as Go's `mime/multipart` reads it. Content that cannot be decoded
+  and a malformed part header set `REQBODY_ERROR`. Of the `MULTIPART_*` flags
+  this reading sets `MULTIPART_STRICT_ERROR`,
+  `MULTIPART_DUPLICATE_PART_HEADER` and `MULTIPART_INVALID_QUOTING`.
+  `RequestData::parse_coraza_multipart_body` does the same without a ruleset,
+  and `RequestData::parse_multipart_body_bytes` takes the Content-Type of the
+  default processor as bytes.
 
 ### Performance
 

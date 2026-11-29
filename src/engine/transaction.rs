@@ -410,11 +410,19 @@ impl Transaction {
     /// As with JSON and XML, a failure is not fatal: phase 2 still runs so
     /// rules testing `REQBODY_ERROR` or `MULTIPART_STRICT_ERROR` can act on
     /// it. Not a warning: the client chooses the body, per request.
+    ///
+    /// The ruleset selects the reading: ModSecurity's, or Coraza's with
+    /// `CompileOptions::coraza_multipart`.
     fn process_multipart_body(&mut self, content_type: Option<&str>) {
-        if !self
-            .request
-            .parse_multipart_body(content_type.unwrap_or_default())
-        {
+        let content_type = content_type.unwrap_or_default();
+        let parsed = if self.ruleset.options().coraza_multipart {
+            // The header's bytes: a boundary need not be UTF-8
+            self.request
+                .parse_coraza_multipart_body(&crate::bytes::request_bytes(content_type))
+        } else {
+            self.request.parse_multipart_body(content_type)
+        };
+        if !parsed {
             tracing::debug!(
                 error = ?self.request.body_error,
                 "multipart body could not be processed; REQBODY_ERROR is set"

@@ -251,6 +251,11 @@ pub struct CompileOptions {
     /// `REQUEST_BODY_LENGTH` 0 once the XML, JSON or multipart processor has
     /// read the body.
     pub coraza_body_variables: bool,
+    /// Extract from a multipart body what Coraza does: `FILES` and
+    /// `FILES_NAMES` without keys, `FILES_SIZES` keyed by filename,
+    /// `FILES_COMBINED_SIZE` including form fields, part header names in
+    /// canonical capitalization and quoted-printable content decoded.
+    pub coraza_multipart: bool,
 }
 
 impl CompileOptions {
@@ -265,6 +270,7 @@ impl CompileOptions {
         whole_xss_namespace_names: true,
         coraza_target_exclusions: true,
         coraza_body_variables: true,
+        coraza_multipart: true,
     };
 }
 
