@@ -318,7 +318,10 @@ pub struct CompileOptions {
     /// of an XML body, namespace declarations included, through `XML:` only
     /// and not as arguments, and `REQUEST_BODY` empty with
     /// `REQUEST_BODY_LENGTH` 0 once the XML, JSON or multipart processor has
-    /// read the body.
+    /// read the body. An array of a JSON body that is not empty has its
+    /// length as an argument under its own path, after its members
+    /// (`json.tags` = 2 after `json.tags.0` and `json.tags.1`), and a JSON
+    /// body that is one scalar is read as an array of it (`json.0`).
     pub coraza_body_variables: bool,
     /// Extract from a multipart body what Coraza does: `FILES` and
     /// `FILES_NAMES` without keys, `FILES_SIZES` keyed by filename,

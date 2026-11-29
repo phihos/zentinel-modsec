@@ -14,7 +14,8 @@
 //! For a JSON API that is most of the attack surface the WAF was deployed to
 //! cover. Part of zentinelproxy/zentinel#340.
 
-use zentinel_modsec::ModSecurity;
+use zentinel_modsec::parser::Parser;
+use zentinel_modsec::{CompileOptions, CompiledRuleset, ModSecurity};
 
 fn run(rules: &str, content_type: &str, body: &[u8]) -> bool {
     let msc = ModSecurity::from_string(rules).expect("rules should load");
@@ -340,4 +341,66 @@ fn excluding_one_json_path_leaves_the_others_live() {
         ),
         "a different key must still be inspected"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Array lengths, with Coraza's body variables
+// ---------------------------------------------------------------------------
+
+/// The IDs of the rules a JSON body matches, with or without
+/// `CompileOptions::coraza_body_variables`.
+fn matched_with(coraza_body_variables: bool, rules: &str, body: &[u8]) -> Vec<String> {
+    let mut parser = Parser::new();
+    parser.parse(rules).unwrap();
+    let options = CompileOptions {
+        coraza_body_variables,
+        ..CompileOptions::default()
+    };
+    let rules = CompiledRuleset::compile_with_options(parser.into_directives(), options).unwrap();
+    let mut tx = ModSecurity::new(rules).new_transaction();
+    tx.process_uri("/", "POST", "HTTP/1.1").unwrap();
+    tx.add_request_header("Content-Type", "application/json")
+        .unwrap();
+    tx.process_request_headers().unwrap();
+    tx.append_request_body(body).unwrap();
+    tx.process_request_body().unwrap();
+    tx.matched_rules().to_vec()
+}
+
+const ARRAY_RULES: &str = r#"SecRuleEngine DetectionOnly
+SecRule ARGS_NAMES "@streq json.labels" "id:1,phase:2,pass"
+SecRule ARGS:json.labels "@streq 2" "id:2,phase:2,pass"
+SecRule ARGS:json.labels.1 "@streq south" "id:3,phase:2,pass"
+SecRule ARGS:json.labels.0.0 "@streq 7" "id:4,phase:2,pass"
+SecRule ARGS:json.labels.0 "@streq 1" "id:5,phase:2,pass"
+SecRule &ARGS:json.empty "@eq 0" "id:6,phase:2,pass"
+SecRule ARGS:json "@rx ^" "id:7,phase:2,pass"
+SecRule &ARGS "@eq 4" "id:8,phase:2,pass"
+"#;
+
+#[test]
+fn an_array_has_its_length_as_an_argument_with_coraza_body_variables() {
+    // The key of an array is an argument name of its own (CRS 934210 reads
+    // `roles__contained_by` there), after the members of the array.
+    let body = br#"{"labels":[[7],"south"],"empty":[]}"#;
+    assert_eq!(
+        matched_with(true, ARRAY_RULES, body),
+        ["1", "2", "3", "4", "5", "6", "8"]
+    );
+    assert_eq!(matched_with(false, ARRAY_RULES, body), ["3", "4", "6"]);
+}
+
+#[test]
+fn a_top_level_array_or_scalar_is_counted_with_coraza_body_variables() {
+    let rules = r#"SecRuleEngine DetectionOnly
+SecRule ARGS:json "@streq 2" "id:1,phase:2,pass"
+SecRule ARGS:json "@streq 1" "id:2,phase:2,pass"
+SecRule ARGS:json.0 "@streq 1.5" "id:3,phase:2,pass"
+SecRule ARGS:json "@streq 1.5" "id:4,phase:2,pass"
+"#;
+    assert_eq!(matched_with(true, rules, b"[1.5,true]"), ["1", "3"]);
+    assert_eq!(matched_with(false, rules, b"[1.5,true]"), ["3"]);
+    // A document that is one scalar is read as an array of it.
+    assert_eq!(matched_with(true, rules, b"1.5"), ["2", "3"]);
+    assert_eq!(matched_with(false, rules, b"1.5"), ["4"]);
 }

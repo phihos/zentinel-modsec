@@ -88,8 +88,9 @@ pub struct RequestData {
     pub body: Vec<u8>,
     /// Whether a parsed body is exposed as Coraza exposes it
     /// (`CompileOptions::coraza_body_variables`): an XML body is flattened
-    /// into [`Self::xml`] and not into `args_post`, and `REQUEST_BODY` is
-    /// empty once the XML, JSON or multipart processor has read the body.
+    /// into [`Self::xml`] and not into `args_post`, `REQUEST_BODY` is
+    /// empty once the XML, JSON or multipart processor has read the body,
+    /// and a JSON array has its length as an argument.
     pub coraza_body_variables: bool,
     /// Whether `REQUEST_URI` is the request target as Coraza normalizes it
     /// (`CompileOptions::coraza_rule_semantics`), not as it was received.
@@ -480,9 +481,20 @@ impl RequestData {
             }
         };
 
-        let mut count = 0usize;
         let mut path = String::from("json");
-        let truncated = flatten_json(&value, &mut path, &mut self.args_post, &mut count, 0);
+        let mut flattener = JsonFlattener {
+            args: &mut self.args_post,
+            count: 0,
+            lengths: self.coraza_body_variables.then_some(0),
+        };
+        let truncated = match value {
+            // Coraza reads a document that is one scalar as an array of it.
+            JsonNode::Object(_) | JsonNode::Array(_) => flattener.flatten(&value, &mut path, 0),
+            scalar if self.coraza_body_variables => {
+                flattener.flatten(&JsonNode::Array(vec![scalar]), &mut path, 0)
+            }
+            scalar => flattener.flatten(&scalar, &mut path, 0),
+        };
 
         if truncated {
             let msg = format!(
@@ -990,75 +1002,90 @@ fn coraza_request_uri(raw: &str) -> Option<String> {
     written(&out)
 }
 
-/// Flatten a JSON value into `args`, naming each scalar by its path.
-///
-/// `path` is the prefix built so far and is restored before returning, so one
-/// buffer is reused for the whole document. Returns `true` if a limit was hit
-/// and the result is therefore incomplete.
-fn flatten_json(
-    value: &JsonNode,
-    path: &mut String,
-    args: &mut HashMapCollection,
-    count: &mut usize,
-    depth: usize,
-) -> bool {
-    if depth > MAX_JSON_DEPTH {
-        return true;
-    }
-
-    match value {
-        JsonNode::Object(entries) => {
-            // Duplicate keys produce repeated entries under the same argument
-            // name, so every value a client sent is inspected. Keeping only
-            // one would let a parser differential hide a payload.
-            for (key, child) in entries {
-                let restore = path.len();
-                path.push('.');
-                path.push_str(key);
-                let truncated = flatten_json(child, path, args, count, depth + 1);
-                path.truncate(restore);
-                if truncated {
-                    return true;
-                }
-            }
-            false
-        }
-        JsonNode::Array(items) => {
-            for (index, child) in items.iter().enumerate() {
-                let restore = path.len();
-                path.push('.');
-                path.push_str(&index.to_string());
-                let truncated = flatten_json(child, path, args, count, depth + 1);
-                path.truncate(restore);
-                if truncated {
-                    return true;
-                }
-            }
-            false
-        }
-        // Scalars are the leaves that become arguments. `null` contributes an
-        // empty value rather than being skipped, so a rule testing for the
-        // presence of a key still sees it.
-        JsonNode::String(s) => push_json_arg(path, s.clone(), args, count),
-        JsonNode::Number(n) => push_json_arg(path, n.clone(), args, count),
-        JsonNode::Bool(b) => push_json_arg(path, b.to_string(), args, count),
-        JsonNode::Null => push_json_arg(path, String::new(), args, count),
-    }
+/// Flattens a JSON document into arguments, naming each scalar by its path.
+struct JsonFlattener<'a> {
+    args: &'a mut HashMapCollection,
+    /// The scalars recorded so far.
+    count: usize,
+    /// The array lengths recorded so far, where an array has its length as
+    /// an argument under its own path, as in Coraza
+    /// (`CompileOptions::coraza_body_variables`).
+    lengths: Option<usize>,
 }
 
-/// Record one flattened scalar. Returns `true` once the argument cap is hit.
-fn push_json_arg(
-    path: &str,
-    value: String,
-    args: &mut HashMapCollection,
-    count: &mut usize,
-) -> bool {
-    if *count >= MAX_JSON_ARGS {
-        return true;
+impl JsonFlattener<'_> {
+    /// Flatten `value`, found at `path`.
+    ///
+    /// `path` is the prefix built so far and is restored before returning,
+    /// so one buffer is reused for the whole document. Returns `true` if a
+    /// limit was hit and the result is therefore incomplete.
+    fn flatten(&mut self, value: &JsonNode, path: &mut String, depth: usize) -> bool {
+        if depth > MAX_JSON_DEPTH {
+            return true;
+        }
+
+        match value {
+            JsonNode::Object(entries) => {
+                // Duplicate keys produce repeated entries under the same
+                // argument name, so every value a client sent is inspected.
+                // Keeping only one would let a parser differential hide a
+                // payload.
+                for (key, child) in entries {
+                    let restore = path.len();
+                    path.push('.');
+                    path.push_str(key);
+                    let truncated = self.flatten(child, path, depth + 1);
+                    path.truncate(restore);
+                    if truncated {
+                        return true;
+                    }
+                }
+                false
+            }
+            JsonNode::Array(items) => {
+                for (index, child) in items.iter().enumerate() {
+                    let restore = path.len();
+                    path.push('.');
+                    path.push_str(&index.to_string());
+                    let truncated = self.flatten(child, path, depth + 1);
+                    path.truncate(restore);
+                    if truncated {
+                        return true;
+                    }
+                }
+                // An empty array has no length, as it has no members.
+                let Some(lengths) = self.lengths.as_mut().filter(|_| !items.is_empty()) else {
+                    return false;
+                };
+                // Nested arrays hold more lengths than scalars, so the
+                // lengths have a cap of their own.
+                if *lengths >= MAX_JSON_ARGS {
+                    return true;
+                }
+                *lengths += 1;
+                self.args.add(path.clone(), items.len().to_string());
+                false
+            }
+            // Scalars are the leaves that become arguments. `null`
+            // contributes an empty value rather than being skipped, so a
+            // rule testing for the presence of a key still sees it.
+            JsonNode::String(s) => self.push(path, s.clone()),
+            JsonNode::Number(n) => self.push(path, n.clone()),
+            JsonNode::Bool(b) => self.push(path, b.to_string()),
+            JsonNode::Null => self.push(path, String::new()),
+        }
     }
-    *count += 1;
-    args.add(path.to_string(), value);
-    false
+
+    /// Record one flattened scalar. Returns `true` once the argument cap is
+    /// hit.
+    fn push(&mut self, path: &str, value: String) -> bool {
+        if self.count >= MAX_JSON_ARGS {
+            return true;
+        }
+        self.count += 1;
+        self.args.add(path.to_string(), value);
+        false
+    }
 }
 
 #[cfg(test)]
