@@ -439,6 +439,13 @@ pub struct CompileOptions {
     /// `MATCHED_VAR` and `MATCHED_VAR_NAME` are the match made last either
     /// way.
     pub chain_scoped_matched_vars: bool,
+    /// Have a `multiMatch` rule match at every stage of its transformations
+    /// whose value the operator matches, as Coraza does: the value as it
+    /// came and after each transformation that changed it. Each is a match
+    /// of its own, for which `capture` and `setvar` run and which
+    /// `MATCHED_VARS` holds. Otherwise the first such stage is the one
+    /// match of the value.
+    pub multi_match_every_stage: bool,
 }
 
 impl CompileOptions {
@@ -469,6 +476,7 @@ impl CompileOptions {
         received_header_names: true,
         caseless_member_keys: true,
         chain_scoped_matched_vars: true,
+        multi_match_every_stage: true,
     };
 
     /// The operator these options have in place of the one `name` and
@@ -931,6 +939,11 @@ impl CompiledRuleset {
                 if let Some(repeated) = &repeated_chains {
                     for (plan, repeated) in plans.iter_mut().zip(&repeated[phase_slot(*phase)]) {
                         plan.set_repeated_chain(*repeated);
+                    }
+                }
+                if options.multi_match_every_stage {
+                    for (plan, rule) in plans.iter_mut().zip(rules) {
+                        plan.every_stage = rule.multi_match;
                     }
                 }
                 if options.chain_scoped_matched_vars {

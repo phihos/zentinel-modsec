@@ -1564,6 +1564,10 @@ impl Transaction {
                 }
                 (transformed, result)
             } else if rule.multi_match {
+                if plan.is_some_and(|plan| plan.every_stage) {
+                    self.test_every_stage(rule, operator, &name, value, matches);
+                    return;
+                }
                 let Some(hit) = rule.transformations.find_stage(value, |stage| {
                     let result = operator.execute_for_rule(stage, rule.operator_negated);
                     (result.matched != rule.operator_negated).then_some(result)
@@ -1783,6 +1787,37 @@ impl Transaction {
             self.drop_repeated_matches(starter, depth, rule, matches);
         }
         Ok(())
+    }
+
+    /// Add to `matches` every stage of the transformations of a
+    /// `multiMatch` `rule` at which `operator` matches `value`: the value as
+    /// it came and after each transformation that changed it
+    /// (`CompileOptions::multi_match_every_stage`).
+    #[cold]
+    #[inline(never)]
+    fn test_every_stage(
+        &self,
+        rule: &CompiledRule,
+        operator: &dyn Operator,
+        name: &TargetName<'_, '_>,
+        value: &str,
+        matches: &mut Vec<RuleMatch>,
+    ) {
+        rule.transformations.find_stage(value, |stage| {
+            let result = operator.execute_for_rule(stage, rule.operator_negated);
+            if result.matched != rule.operator_negated {
+                matches.push(RuleMatch {
+                    captures: result.captures,
+                    matched_variable: Some(MatchedVariable {
+                        name: name.rendered(self.ruleset.options().caseless_member_keys),
+                        value: stage.to_owned(),
+                        portion: result.matched_value,
+                    }),
+                });
+            }
+            // No stage ends the search.
+            None::<()>
+        });
     }
 
     /// Evaluate a `@restpath` rule and make the parameters it finds for

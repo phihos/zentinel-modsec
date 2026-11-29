@@ -114,6 +114,10 @@ pub(super) struct RulePlan {
     /// Whether the rule is evaluated with a step of its own around it: a
     /// link of a repeated chain, or a `@restpath` rule.
     pub(super) out_of_line: bool,
+    /// Whether the rule is a `multiMatch` rule of a ruleset in which every
+    /// stage that matches is a match
+    /// (`CompileOptions::multi_match_every_stage`).
+    pub(super) every_stage: bool,
 }
 
 /// What a rule's operator needs of a value made only of token bytes (letters,
@@ -257,6 +261,7 @@ impl RulePlan {
             repeated_chain: false,
             route: rule.operator_spec.name == OperatorName::RestPath,
             out_of_line: rule.operator_spec.name == OperatorName::RestPath,
+            every_stage: false,
             targets: rule
                 .variables
                 .iter()

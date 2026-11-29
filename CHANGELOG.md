@@ -177,6 +177,7 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 - With `CompileOptions::coraza_rule_semantics`, a macro of a collection named alone (`%{ARGS}`) is its member with the empty key, and a member of a collection of names (`%{ARGS_NAMES.id}`) is the value of that member.
 - `VariableName::seclang_name` gives the name a rule writes a variable with.
 - `CompileOptions::chain_scoped_matched_vars` scopes `MATCHED_VARS` and `MATCHED_VARS_NAMES` to the logical rule, as in Coraza: a link of a chain reads the matches of every link before it, and a rule or a chain begins with none. `CompileOptions::CORAZA` selects it.
+- `CompileOptions::multi_match_every_stage` has a `multiMatch` rule match at every stage of its transformations the operator matches, as in Coraza, where the first such stage is otherwise the one match of a value: `capture` and `setvar` run for each, and `MATCHED_VARS` holds each. `CompileOptions::CORAZA` selects it.
 
 ### Performance
 
