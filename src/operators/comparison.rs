@@ -31,6 +31,52 @@ impl Operator for ContainsOperator {
     }
 }
 
+/// ContainsWord operator (@containsWord): the argument where no ASCII
+/// letter adjoins it, compared case-sensitively, as ModSecurity v3 finds a
+/// word (`operators/contains_word.cc`).
+pub(super) struct ContainsWordOperator {
+    finder: memchr::memmem::Finder<'static>,
+    word: String,
+}
+
+impl ContainsWordOperator {
+    /// Create the operator from its argument.
+    pub(super) fn new(word: &str) -> Self {
+        Self {
+            finder: memchr::memmem::Finder::new(word.as_bytes()).into_owned(),
+            word: word.to_owned(),
+        }
+    }
+}
+
+impl Operator for ContainsWordOperator {
+    fn execute(&self, value: &str) -> OperatorResult {
+        if self.word.is_empty() {
+            return OperatorResult::matched(String::new());
+        }
+        // A byte that is not UTF-8 is a stand-in character in both the word
+        // and the value, and no part of one is an ASCII letter.
+        let value = value.as_bytes();
+        let mut start = 0;
+        while let Some(offset) = self.finder.find(&value[start..]) {
+            let pos = start + offset;
+            let end = pos + self.word.len();
+            if (pos == 0 || !value[pos - 1].is_ascii_alphabetic())
+                && (end == value.len() || !value[end].is_ascii_alphabetic())
+            {
+                return OperatorResult::matched(self.word.clone());
+            }
+            // The next acceptable occurrence may overlap this rejected one.
+            start = pos + 1;
+        }
+        OperatorResult::no_match()
+    }
+
+    fn name(&self) -> &'static str {
+        "containsWord"
+    }
+}
+
 /// BeginsWith operator (@beginsWith).
 pub struct BeginsWithOperator {
     prefix: String,
