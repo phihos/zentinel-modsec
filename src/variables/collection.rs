@@ -113,6 +113,45 @@ impl MemberValues {
     }
 }
 
+/// The `(key, value)` pairs of the keys an iterator yields, each key with
+/// its values in turn.
+///
+/// Rule evaluation walks whole collections through this for every rule
+/// that names one. `Iterator::flat_map` does the same, but leaves it to the
+/// optimizer whether its `next` becomes part of the loop or a call per
+/// pair; here that does not depend on the code around it.
+struct Pairs<'a, K> {
+    keys: K,
+    key: &'a str,
+    values: std::slice::Iter<'a, String>,
+}
+
+impl<'a, K: Iterator<Item = (&'a String, &'a MemberValues)>> Pairs<'a, K> {
+    fn new(keys: K) -> Self {
+        Self {
+            keys,
+            key: "",
+            values: [].iter(),
+        }
+    }
+}
+
+impl<'a, K: Iterator<Item = (&'a String, &'a MemberValues)>> Iterator for Pairs<'a, K> {
+    type Item = (&'a str, &'a str);
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(value) = self.values.next() {
+                return Some((self.key, value.as_str()));
+            }
+            let (key, values) = self.keys.next()?;
+            self.key = key.as_str();
+            self.values = values.as_slice().iter();
+        }
+    }
+}
+
 impl std::fmt::Debug for MemberValues {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.as_slice().fmt(f)
@@ -166,9 +205,7 @@ impl HashMapCollection {
     ///
     /// What [`Collection::all`] returns, without collecting it.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.data
-            .iter()
-            .flat_map(|(k, vs)| vs.as_slice().iter().map(move |v| (k.as_str(), v.as_str())))
+        Pairs::new(self.data.iter())
     }
 
     /// The values stored under `key`, in the order they were added. Empty
@@ -222,10 +259,7 @@ impl HashMapCollection {
     where
         'a: 'r,
     {
-        self.data
-            .iter()
-            .filter(move |(k, _)| pattern.is_match(k))
-            .flat_map(|(k, vs)| vs.as_slice().iter().map(move |v| (k.as_str(), v.as_str())))
+        Pairs::new(self.data.iter().filter(move |(k, _)| pattern.is_match(k)))
     }
 
     /// The first value of a key as a number, or 0 when it is missing or not
