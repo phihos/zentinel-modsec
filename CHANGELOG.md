@@ -23,6 +23,7 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
 - Use the request path length and alphabet to skip regex checks that cannot match `REQUEST_FILENAME`.
 - Prepare sparse TX regex selections over shared defaults when the ruleset loads. Each request checks transaction-local keys and reads current values in insertion order.
 - Scan literal runs of URL-encoded text directly in `@validateUrlEncoding` and validate adjacent percent escapes together.
+- Skip evaluating a rule when the request width bounds exclude every target.
 
 ## [0.14.0] - 2026-11-28
 
