@@ -20,6 +20,7 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   absent.
 - A rule with a single TX macro as its `@within` operand can borrow the list
   entries from the transaction while evaluating its targets.
+- Use the request path length and alphabet to skip regex checks that cannot match `REQUEST_FILENAME`.
 
 ## [0.14.0] - 2026-11-28
 
