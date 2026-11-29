@@ -431,3 +431,49 @@ fn lf_framing_requires_an_opening_delimiter() {
         assert_eq!(parsed(body).body_error.is_some(), invalid, "{body:?}");
     }
 }
+
+#[test]
+fn engine_uses_original_binary_boundary_header_bytes() {
+    const BODY: &[u8] =
+        b"--B\xff\r\nContent-Disposition: form-data; name=\"f\"\r\n\r\nattack\r\n--B\xff--\r\n";
+    const CONTENT_TYPE: &[u8] = b"multipart/form-data; boundary=\"B\xff\"";
+    let mut request = RequestData::new();
+    request.append_body(BODY);
+    assert!(request.parse_coraza_multipart_body(CONTENT_TYPE));
+    assert_eq!(
+        request.args_post.get_bytes(b"f").unwrap(),
+        [b"attack".as_slice()],
+        "{:?}",
+        request.body_error
+    );
+    // The processor that follows ModSecurity v3 takes such a boundary for
+    // invalid.
+    let mut request = RequestData::new();
+    request.append_body(BODY);
+    assert!(!request.parse_multipart_body_bytes(CONTENT_TYPE));
+
+    for (coraza_multipart, expected) in [(true, &["1"][..]), (false, &[])] {
+        let mut parser = Parser::new();
+        parser
+            .parse(
+                r#"SecRequestBodyAccess On
+SecRule ARGS:f "@streq attack" "id:1,phase:2,pass""#,
+            )
+            .unwrap();
+        let options = CompileOptions {
+            coraza_multipart,
+            ..CompileOptions::default()
+        };
+        let engine = ModSecurity::new(
+            CompiledRuleset::compile_with_options(parser.into_directives(), options).unwrap(),
+        );
+        let mut tx = engine.new_transaction();
+        tx.process_uri("/", "POST", "HTTP/1.1").unwrap();
+        tx.add_request_header_bytes(b"Content-Type", CONTENT_TYPE)
+            .unwrap();
+        tx.process_request_headers().unwrap();
+        tx.append_request_body(BODY).unwrap();
+        tx.process_request_body().unwrap();
+        assert_eq!(tx.matched_rules(), expected, "{coraza_multipart}");
+    }
+}

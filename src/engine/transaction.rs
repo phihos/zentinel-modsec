@@ -180,6 +180,27 @@ pub struct MatchedData {
     pub matched_portion: Option<String>,
 }
 
+impl MatchedData {
+    /// `variable` byte for byte. A key that is not UTF-8 is part of the
+    /// name, which `variable` shows with a stand-in character for each such
+    /// byte.
+    pub fn variable_bytes(&self) -> Cow<'_, [u8]> {
+        crate::bytes::request_bytes(&self.variable)
+    }
+
+    /// `value` byte for byte: the bytes the operator was run on.
+    pub fn value_bytes(&self) -> Cow<'_, [u8]> {
+        crate::bytes::request_bytes(&self.value)
+    }
+
+    /// `matched_portion` byte for byte.
+    pub fn matched_portion_bytes(&self) -> Option<Cow<'_, [u8]>> {
+        self.matched_portion
+            .as_deref()
+            .map(crate::bytes::request_bytes)
+    }
+}
+
 /// What a `setvar` did to a collection.
 ///
 /// The values are the ones that were applied: any `%{...}` macro in the rule
@@ -194,6 +215,18 @@ pub enum SetVarChange {
     Decrement(i64),
     /// `setvar:!tx.name`
     Delete,
+}
+
+impl SetVarChange {
+    /// The value a [`Set`](Self::Set) stored, byte for byte. A macro can
+    /// expand to a matched or captured value that is not UTF-8, which the
+    /// text shows with a stand-in character for each such byte.
+    pub fn set_bytes(&self) -> Option<Cow<'_, [u8]>> {
+        match self {
+            Self::Set(value) => Some(crate::bytes::request_bytes(value)),
+            _ => None,
+        }
+    }
 }
 
 /// One `setvar` that ran, with the rule it belongs to.

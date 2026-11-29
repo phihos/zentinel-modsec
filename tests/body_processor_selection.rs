@@ -212,3 +212,23 @@ SecRule ARGS:sample "@streq value" "id:5,phase:2,pass""#,
         }
     }
 }
+
+#[test]
+fn opaque_content_type_suffix_does_not_hide_a_form_processor() {
+    let engine = load_with_request_body(
+        r#"SecRule REQBODY_PROCESSOR "@streq URLENCODED" "id:1,phase:1,pass"
+SecRule ARGS_POST:x "@streq attack" "id:2,phase:2,pass""#,
+    )
+    .unwrap();
+    let mut tx = engine.new_transaction();
+    tx.process_uri("/", "POST", "HTTP/1.1").unwrap();
+    tx.add_request_header_bytes(
+        b"Content-Type",
+        b"\xc2\xa0application/x-www-form-urlencoded\xff",
+    )
+    .unwrap();
+    tx.process_request_headers().unwrap();
+    tx.append_request_body(b"x=attack").unwrap();
+    tx.process_request_body().unwrap();
+    assert_eq!(tx.matched_rules(), ["1", "2"]);
+}

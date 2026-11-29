@@ -258,3 +258,27 @@ SecRule ARGS:q "@streq tea" "id:4,phase:2,pass,msg:'body %{MATCHED_VAR}'"
         );
     }
 }
+
+#[test]
+fn message_macro_values_retain_original_binary_bytes() {
+    let engine = ModSecurity::from_string(
+        r#"SecRuleEngine DetectionOnly
+SecRule ARGS:q "@rx \xff" "id:300,phase:2,pass,capture,msg:'binary',logdata:'%{MATCHED_VAR_NAME}=%{tx.0}'""#,
+    )
+    .unwrap();
+    let mut tx = engine.new_transaction();
+    tx.set_record_rule_messages(true);
+    tx.process_uri_bytes(b"/?q=%ff", b"GET", b"HTTP/1.1")
+        .unwrap();
+    tx.process_request_headers().unwrap();
+    tx.process_request_body().unwrap();
+    assert_eq!(
+        tx.rule_messages()[0].data_bytes().as_deref(),
+        Some(b"ARGS:q=\xff".as_slice())
+    );
+    // The text shows the byte as its stand-in character.
+    assert_eq!(
+        tx.rule_messages()[0].data.as_deref(),
+        Some("ARGS:q=\u{f7ff}")
+    );
+}
