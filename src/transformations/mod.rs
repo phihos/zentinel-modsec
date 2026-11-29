@@ -19,6 +19,20 @@ pub trait Transformation: Send + Sync {
     /// Apply the transformation.
     fn transform<'a>(&self, input: &'a str) -> Cow<'a, str>;
 
+    /// Apply the transformation to the bytes of a value.
+    ///
+    /// The one implementation of a transformation is
+    /// [`transform`](Self::transform), on text in which a byte that is not
+    /// UTF-8 is a stand-in character. This converts the bytes to that text,
+    /// runs it, and converts the result back, so a decoder hands on the
+    /// bytes it decoded and a transformation written against the text
+    /// method transforms binary input unchanged.
+    fn transform_bytes<'a>(&self, input: &'a [u8]) -> Result<Cow<'a, [u8]>> {
+        Ok(crate::bytes::through_text(input, |text| {
+            self.transform(text)
+        }))
+    }
+
     /// Whether [`transform`](Self::transform) is known, without running it,
     /// to return `input` as it is.
     ///

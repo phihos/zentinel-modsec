@@ -64,17 +64,26 @@ impl TransformationPipeline {
             }
             current = match current {
                 Cow::Borrowed(s) => t.transform(s),
-                Cow::Owned(s) => {
-                    let transformed = t.transform(&s);
-                    match transformed {
-                        Cow::Borrowed(_) => Cow::Owned(s),
-                        Cow::Owned(new) => Cow::Owned(new),
-                    }
-                }
+                Cow::Owned(s) => match t.transform(&s) {
+                    // The value itself, which need not be copied
+                    Cow::Borrowed(next) if std::ptr::eq(next, s.as_str()) => Cow::Owned(s),
+                    // A part of the value
+                    Cow::Borrowed(next) => Cow::Owned(next.to_owned()),
+                    Cow::Owned(new) => Cow::Owned(new),
+                },
             };
         }
 
         current
+    }
+
+    /// Apply all transformations in sequence to the bytes of a value: the
+    /// bytes as text in which a byte that is not UTF-8 is a stand-in
+    /// character, [`apply`](Self::apply), and the result back as bytes. A
+    /// byte a decoder produced reaches the next transformation, and the
+    /// result, as it is.
+    pub fn apply_bytes<'a>(&self, input: &'a [u8]) -> Result<Cow<'a, [u8]>> {
+        Ok(crate::bytes::through_text(input, |text| self.apply(text)))
     }
 
     /// The value at each stage `multiMatch` runs the operator on, as
@@ -84,13 +93,21 @@ impl TransformationPipeline {
         let mut out = vec![input.to_string()];
         for t in &self.transformations {
             let last = out.last().expect("one stage at least");
-            if let Cow::Owned(next) = t.transform(last) {
-                if next != *last {
-                    out.push(next);
-                }
+            let next = t.transform(last);
+            if next != *last {
+                out.push(next.into_owned());
             }
         }
         out
+    }
+
+    /// As [`stages`](Self::stages), on the bytes of a value.
+    pub fn stages_bytes(&self, input: &[u8]) -> Result<Vec<Vec<u8>>> {
+        let stages = self.stages(&crate::bytes::text_cow(input));
+        Ok(stages
+            .into_iter()
+            .map(crate::bytes::into_request_bytes)
+            .collect())
     }
 
     /// Visit the input and each distinct consecutive stage until the callback
@@ -108,12 +125,11 @@ impl TransformationPipeline {
             if transformation.leaves_unchanged(&stage) {
                 continue;
             }
-            if let Cow::Owned(next) = transformation.transform(&stage) {
-                if next != *stage {
-                    stage = Cow::Owned(next);
-                    if let Some(result) = visit(&stage) {
-                        return Some((stage, result));
-                    }
+            let next = transformation.transform(&stage);
+            if next != stage {
+                stage = Cow::Owned(next.into_owned());
+                if let Some(result) = visit(&stage) {
+                    return Some((stage, result));
                 }
             }
         }

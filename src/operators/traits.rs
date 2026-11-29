@@ -94,7 +94,7 @@ impl ByteOperatorResult {
 
 impl From<OperatorResult> for ByteOperatorResult {
     fn from(value: OperatorResult) -> Self {
-        let bytes = |text: String| crate::bytes::request_bytes(&text).into_owned();
+        let bytes = crate::bytes::into_request_bytes;
         Self {
             matched: value.matched,
             captures: value.captures.into_iter().map(bytes).collect(),

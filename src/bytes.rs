@@ -82,14 +82,62 @@ pub(crate) fn request_bytes(s: &str) -> Cow<'_, [u8]> {
         return Cow::Borrowed(s.as_bytes());
     }
     let mut out = Vec::with_capacity(s.len());
-    let mut buf = [0u8; 4];
     for c in s.chars() {
-        match raw_byte(c) {
-            Some(b) => out.push(b),
-            None => out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes()),
-        }
+        push_char(&mut out, c);
     }
     Cow::Owned(out)
+}
+
+/// Append what a decoder copies from its input: `c` in UTF-8, a stand-in as
+/// the byte it stands for.
+#[inline]
+pub(crate) fn push_char(out: &mut Vec<u8>, c: char) {
+    match raw_byte(c) {
+        Some(byte) => out.push(byte),
+        None => out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
+    }
+}
+
+/// Append a code point a decoder decoded. One below 256 is the byte of that
+/// value, as a `%XX` or `\xHH` escape is; any other is the character.
+#[inline]
+pub(crate) fn push_code_point(out: &mut Vec<u8>, decoded: char) {
+    match u8::try_from(u32::from(decoded)) {
+        Ok(byte) => out.push(byte),
+        Err(_) => out.extend_from_slice(decoded.encode_utf8(&mut [0; 4]).as_bytes()),
+    }
+}
+
+/// The bytes `s` stands for, reusing its buffer when it holds no stand-in.
+pub(crate) fn into_request_bytes(s: String) -> Vec<u8> {
+    match request_bytes(&s) {
+        Cow::Borrowed(_) => s.into_bytes(),
+        Cow::Owned(bytes) => bytes,
+    }
+}
+
+/// Run a text function on bytes: `input` as text, the function, and its
+/// result back as bytes. The result borrows from `input` where the function
+/// returned a part of UTF-8 input, or changed nothing.
+pub(crate) fn through_text<'a>(
+    input: &'a [u8],
+    f: impl for<'t> FnOnce(&'t str) -> Cow<'t, str>,
+) -> Cow<'a, [u8]> {
+    match std::str::from_utf8(input) {
+        Ok(input) => match f(input) {
+            Cow::Borrowed(out) => request_bytes(out),
+            Cow::Owned(out) => Cow::Owned(into_request_bytes(out)),
+        },
+        Err(_) => {
+            let as_text = text(input);
+            let out = f(&as_text);
+            if out == as_text {
+                Cow::Borrowed(input)
+            } else {
+                Cow::Owned(into_request_bytes(out.into_owned()))
+            }
+        }
+    }
 }
 
 #[cfg(test)]

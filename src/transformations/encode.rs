@@ -1,4 +1,7 @@
 //! Encoding transformations.
+//!
+//! An encoder and a digest read the request's bytes: a byte that was not
+//! UTF-8 as itself, not as its stand-in character (crate::bytes).
 
 use super::Transformation;
 use std::borrow::Cow;
@@ -9,7 +12,9 @@ pub struct Base64Encode;
 impl Transformation for Base64Encode {
     fn transform<'a>(&self, input: &'a str) -> Cow<'a, str> {
         use base64::Engine;
-        Cow::Owned(base64::engine::general_purpose::STANDARD.encode(input))
+        Cow::Owned(
+            base64::engine::general_purpose::STANDARD.encode(crate::bytes::request_bytes(input)),
+        )
     }
 
     fn name(&self) -> &'static str {
@@ -22,7 +27,7 @@ pub struct HexEncode;
 
 impl Transformation for HexEncode {
     fn transform<'a>(&self, input: &'a str) -> Cow<'a, str> {
-        let encoded: String = input.bytes().map(|b| format!("{:02x}", b)).collect();
+        let encoded = hex::encode(crate::bytes::request_bytes(input));
         Cow::Owned(encoded)
     }
 
@@ -36,8 +41,9 @@ pub struct UrlEncode;
 
 impl Transformation for UrlEncode {
     fn transform<'a>(&self, input: &'a str) -> Cow<'a, str> {
-        use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
-        let encoded = utf8_percent_encode(input, NON_ALPHANUMERIC).to_string();
+        use percent_encoding::{percent_encode, NON_ALPHANUMERIC};
+        let bytes = crate::bytes::request_bytes(input);
+        let encoded = percent_encode(&bytes, NON_ALPHANUMERIC).to_string();
         if encoded == input {
             Cow::Borrowed(input)
         } else {
@@ -62,7 +68,7 @@ impl Transformation for Md5 {
     fn transform<'a>(&self, input: &'a str) -> Cow<'a, str> {
         use md5::{Digest, Md5 as Md5Hasher};
         let mut hasher = Md5Hasher::new();
-        hasher.update(input.as_bytes());
+        hasher.update(crate::bytes::request_bytes(input));
         let result = hasher.finalize();
         Cow::Owned(format!("{:x}", result))
     }
@@ -79,7 +85,7 @@ impl Transformation for Sha1 {
     fn transform<'a>(&self, input: &'a str) -> Cow<'a, str> {
         use sha1::{Digest, Sha1 as Sha1Hasher};
         let mut hasher = Sha1Hasher::new();
-        hasher.update(input.as_bytes());
+        hasher.update(crate::bytes::request_bytes(input));
         let result = hasher.finalize();
         Cow::Owned(format!("{:x}", result))
     }

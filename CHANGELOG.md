@@ -145,6 +145,12 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   `is_xss_bytes_with_whole_namespace_names` take the bytes of a value, so a
   payload behind an embedded NUL or a byte that is not UTF-8 is inspected as
   it arrived. The text entry points call them.
+- `Transformation::transform_bytes`, `TransformationPipeline::apply_bytes` and
+  `stages_bytes` transform the bytes of a value. They are conversions around
+  the text method: the bytes become text in which a byte that is not UTF-8 is
+  its stand-in character, the transformation runs once, and the result is
+  read back as bytes, so a decoder hands on the bytes it decoded (`%FF`,
+  `\xff`, a base64 payload).
 
 ### Performance
 
@@ -185,6 +191,15 @@ pins (see [`docs/conformance.md`](docs/conformance.md)).
   `ctl:requestBodyAccess=Off`, so `REQUEST_BODY` and `RESPONSE_BODY` are
   empty for it.
 - `zentinel-modsec test` runs phase 2 for a request without `--body` too.
+- `t:jsDecode`, `t:cssDecode` and `t:sqlHexDecode` decode an escape below 256
+  (`\xff`, `\u00e9`, `\ff`, `0xff`) to the byte of that value, as ModSecurity
+  does, where they wrote the Latin-1 character of the same number. Decoded
+  bytes that form UTF-8 are that text; any other is kept as a byte.
+- `t:base64Encode`, `t:hexEncode`, `t:urlEncode`, `t:md5`, `t:sha1` and
+  `t:sha256` read the bytes of a value: a byte that was not UTF-8 is encoded
+  and hashed as itself. `t:utf8ToUnicode` leaves such a byte as it is.
+- A transformation pipeline takes the part of a value a custom transformation
+  returned borrowed; it kept the previous stage, and `multiMatch` skipped it.
 
 ## [0.14.0] - 2026-11-28
 

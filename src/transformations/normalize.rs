@@ -533,7 +533,7 @@ pub struct SqlHexDecode;
 impl Transformation for SqlHexDecode {
     fn transform<'a>(&self, input: &'a str) -> Cow<'a, str> {
         // Decode SQL hex strings like 0x41424344 to ABCD
-        let mut result = String::new();
+        let mut result = Vec::with_capacity(input.len());
         let mut chars = input.chars().peekable();
         let mut modified = false;
 
@@ -552,18 +552,19 @@ impl Transformation for SqlHexDecode {
                 let mut i = 0;
                 while i + 1 < hex.len() {
                     if let Ok(byte) = u8::from_str_radix(&hex[i..i + 2], 16) {
-                        result.push(byte as char);
+                        // The byte itself, not the character of its number
+                        result.push(byte);
                     }
                     i += 2;
                 }
                 modified = true;
             } else {
-                result.push(c);
+                crate::bytes::push_char(&mut result, c);
             }
         }
 
         if modified {
-            Cow::Owned(result)
+            Cow::Owned(crate::bytes::text_from_vec(result))
         } else {
             Cow::Borrowed(input)
         }
@@ -590,7 +591,8 @@ impl Transformation for Utf8ToUnicode {
         use std::fmt::Write;
         let mut result = String::with_capacity(input.len());
         for c in input.chars() {
-            if c.is_ascii() {
+            // A byte that was not UTF-8 is no character to encode
+            if c.is_ascii() || crate::bytes::raw_byte(c).is_some() {
                 result.push(c);
             } else {
                 write!(&mut result, "%u{:04x}", c as u32).expect("writing to a String");
@@ -781,7 +783,7 @@ impl Transformation for Sha256 {
     fn transform<'a>(&self, input: &'a str) -> Cow<'a, str> {
         use sha2::{Digest, Sha256 as Sha256Hasher};
         let mut hasher = Sha256Hasher::new();
-        hasher.update(input.as_bytes());
+        hasher.update(crate::bytes::request_bytes(input));
         let result = hasher.finalize();
         Cow::Owned(hex::encode(result))
     }
