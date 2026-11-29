@@ -5,6 +5,19 @@ use crate::error::Result;
 use std::borrow::Cow;
 use std::sync::Arc;
 
+/// Whether a transformation returned something other than the value it was
+/// given. Returning that value itself, borrowed, is how a transformation
+/// says it changed nothing, and is answered without comparing the contents.
+// The `Cow` is the argument: whether it borrows is what is asked.
+#[allow(clippy::ptr_arg)]
+#[inline]
+fn differs(after: &Cow<'_, str>, before: &str) -> bool {
+    match after {
+        Cow::Borrowed(after) => !std::ptr::eq(*after, before) && *after != before,
+        Cow::Owned(after) => after != before,
+    }
+}
+
 /// A pipeline of transformations to apply in sequence.
 #[derive(Clone)]
 pub struct TransformationPipeline {
@@ -94,7 +107,7 @@ impl TransformationPipeline {
         for t in &self.transformations {
             let last = out.last().expect("one stage at least");
             let next = t.transform(last);
-            if next != *last {
+            if differs(&next, last) {
                 out.push(next.into_owned());
             }
         }
@@ -126,7 +139,7 @@ impl TransformationPipeline {
                 continue;
             }
             let next = transformation.transform(&stage);
-            if next != stage {
+            if differs(&next, &stage) {
                 stage = Cow::Owned(next.into_owned());
                 if let Some(result) = visit(&stage) {
                     return Some((stage, result));
