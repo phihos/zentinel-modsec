@@ -63,7 +63,7 @@ The full OWASP CRS benchmark comes first. The results for upstream 0.6.0 and the
 
 ## Embedding API proposals
 
-These four PRs are independently based on main at `4fb1fe5` (v0.14.2); none depends on another. They preserve upstream ModSecurity compatibility and default configuration admission behavior. They are open awaiting review. All four upstream CI checks passed on their original heads. After release PR #157 merged, all four were rebased onto v0.14.2 to resolve changelog conflicts and keep their entries under Unreleased. Implementation and tests are unchanged; CI is rerunning. No maintainer reviews yet as of 2026-12-03. The v0.14.2 tag and published GitHub release were verified; it contains the performance series through #156, not these four API proposals.
+These four PRs are independently based on main at `4fb1fe5` (v0.14.2); none depends on another. They preserve upstream ModSecurity compatibility and default configuration admission behavior. They are open awaiting review. All four upstream CI checks passed on their original heads. After release PR #157 merged, all four were rebased onto v0.14.2 to resolve changelog conflicts and keep their entries under Unreleased. Implementation and tests are unchanged; all four CI checks passed again on each rebased head (formatting, Clippy, tests, and pinned CRS conformance). All four PRs are conflict-free. No maintainer reviews yet as of 2026-12-03. The v0.14.2 tag and published GitHub release were verified; it contains the performance series through #156, not these four API proposals.
 
 | PR | Change |
 |---|---|
