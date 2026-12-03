@@ -63,7 +63,7 @@ The full OWASP CRS benchmark comes first. The results for upstream 0.6.0 and the
 
 ## Embedding API proposals
 
-These four PRs are independently based on main at `6d76569`; none depends on another. They preserve upstream ModSecurity compatibility and default configuration admission behavior. They are open for review, with CI running.
+These four PRs are independently based on main at `6d76569`; none depends on another. They preserve upstream ModSecurity compatibility and default configuration admission behavior. They are open awaiting review. All four upstream CI checks (formatting, Clippy, tests, and pinned CRS conformance) passed on each PR; no maintainer comments or reviews yet as of 2026-12-03.
 
 | PR | Change |
 |---|---|
