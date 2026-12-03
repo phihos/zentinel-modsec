@@ -61,6 +61,19 @@ The full OWASP CRS benchmark comes first. The results for upstream 0.6.0 and the
 | [#149](https://github.com/zentinelproxy/zentinel-modsec/pull/149) | Use phrase and dotted-word width bounds to skip impossible matches. Incorporated into main through [#156](https://github.com/zentinelproxy/zentinel-modsec/pull/156); original PR closed. |
 | [#150](https://github.com/zentinelproxy/zentinel-modsec/pull/150) | Build an opt-in profile-guided release using full CRS traffic. Merged. |
 
+## Embedding API proposals
+
+These four PRs are independently based on main at `6d76569`; none depends on another. They preserve upstream ModSecurity compatibility and default configuration admission behavior. They are open for review, with CI running.
+
+| PR | Change |
+|---|---|
+| [#158](https://github.com/zentinelproxy/zentinel-modsec/pull/158) | Accept byte-oriented request and response headers using the existing byte representation. |
+| [#159](https://github.com/zentinelproxy/zentinel-modsec/pull/159) | Let embedding applications resolve rule files and handle unknown directives through parser callbacks. |
+| [#160](https://github.com/zentinelproxy/zentinel-modsec/pull/160) | Enforce configured body limits, access, and response MIME policy; expose data-error variables. |
+| [#161](https://github.com/zentinelproxy/zentinel-modsec/pull/161) | Expose transaction audit mode and ordered part selection to embedding log writers. |
+
+Each branch passed focused tests, all-target tests, doc tests, formatting, and the release-mode pinned CRS gate (5,060/5,184 passing, 41 skipped). Local strict Clippy with Rust 1.94.1 reports the existing `nonminimal_bool` expression at `src/libinjection/sqli.rs:862`, unchanged from main. These are prerequisites for an embedding migration, not a claim that the full adapter migration is complete.
+
 ## Queued on the fork
 
 Following review, the filed PRs keep ModSecurity v3 semantics where v3 and Coraza differ, and warn instead of failing the load for unsupported features. The groups below were built for Coraza 3.8.1 parity and will be adapted the same way when filed. #80–82 are the first extractions from these groups.
