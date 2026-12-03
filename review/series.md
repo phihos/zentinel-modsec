@@ -46,20 +46,20 @@ The full OWASP CRS benchmark comes first. The results for upstream 0.6.0 and the
 | [#132](https://github.com/zentinelproxy/zentinel-modsec/pull/132) | Share prepared match data until the caller reads it. Merged. |
 | [#133](https://github.com/zentinelproxy/zentinel-modsec/pull/133) | Test multiMatch transformation stages as they run. Merged. |
 | [#134](https://github.com/zentinelproxy/zentinel-modsec/pull/134) | Skip rules whose request targets are all absent. Merged. |
-| [#137](https://github.com/zentinelproxy/zentinel-modsec/pull/137) | Build the reported member name in one allocation. |
-| [#138](https://github.com/zentinelproxy/zentinel-modsec/pull/138) | Reuse one match buffer per phase. |
-| [#139](https://github.com/zentinelproxy/zentinel-modsec/pull/139) | Skip absent targets within a mixed target list. |
+| [#137](https://github.com/zentinelproxy/zentinel-modsec/pull/137) | Build the reported member name in one allocation. Merged. |
+| [#138](https://github.com/zentinelproxy/zentinel-modsec/pull/138) | Reuse one match buffer per phase. Merged. |
+| [#139](https://github.com/zentinelproxy/zentinel-modsec/pull/139) | Skip absent targets within a mixed target list. Merged. |
 | [#140](https://github.com/zentinelproxy/zentinel-modsec/pull/140) | Borrow words for a dynamic within comparison against TX. |
 | [#141](https://github.com/zentinelproxy/zentinel-modsec/pull/141) | Apply regex width bounds to REQUEST_FILENAME. |
-| [#142](https://github.com/zentinelproxy/zentinel-modsec/pull/142) | Prepare sparse TX key regex selections over shared defaults. |
-| [#143](https://github.com/zentinelproxy/zentinel-modsec/pull/143) | Scan literal runs when validating URL encoding. |
+| [#142](https://github.com/zentinelproxy/zentinel-modsec/pull/142) | Prepare sparse TX key regex selections over shared defaults. Merged. |
+| [#143](https://github.com/zentinelproxy/zentinel-modsec/pull/143) | Scan literal runs when validating URL encoding. Merged. |
 | [#144](https://github.com/zentinelproxy/zentinel-modsec/pull/144) | Skip rule evaluation when width bounds exclude every target. |
 | [#145](https://github.com/zentinelproxy/zentinel-modsec/pull/145) | Reuse numeric comparisons on unchanged shared TX defaults. |
-| [#146](https://github.com/zentinelproxy/zentinel-modsec/pull/146) | Avoid collecting discarded regex match data. |
-| [#147](https://github.com/zentinelproxy/zentinel-modsec/pull/147) | Borrow whole macro values while expanding rule text. |
-| [#148](https://github.com/zentinelproxy/zentinel-modsec/pull/148) | Keep singleton collection values in their map entries. |
+| [#146](https://github.com/zentinelproxy/zentinel-modsec/pull/146) | Avoid collecting discarded regex match data. Merged. |
+| [#147](https://github.com/zentinelproxy/zentinel-modsec/pull/147) | Borrow whole macro values while expanding rule text. Merged. |
+| [#148](https://github.com/zentinelproxy/zentinel-modsec/pull/148) | Keep singleton collection values in their map entries. Merged. |
 | [#149](https://github.com/zentinelproxy/zentinel-modsec/pull/149) | Use phrase and dotted-word width bounds to skip impossible matches. |
-| [#150](https://github.com/zentinelproxy/zentinel-modsec/pull/150) | Build an opt-in profile-guided release using full CRS traffic. |
+| [#150](https://github.com/zentinelproxy/zentinel-modsec/pull/150) | Build an opt-in profile-guided release using full CRS traffic. Merged. |
 
 ## Queued on the fork
 
