@@ -63,14 +63,14 @@ The full OWASP CRS benchmark comes first. The results for upstream 0.6.0 and the
 
 ## Embedding API proposals
 
-These four PRs are independently based on main at `4fb1fe5` (v0.14.2); none depends on another. They preserve upstream ModSecurity compatibility and default configuration admission behavior. They are open awaiting review. All four upstream CI checks passed on their original heads. After release PR #157 merged, all four were rebased onto v0.14.2 to resolve changelog conflicts and keep their entries under Unreleased. Implementation and tests are unchanged; all four CI checks passed again on each rebased head (formatting, Clippy, tests, and pinned CRS conformance). All four PRs are conflict-free. No maintainer reviews yet as of 2026-12-03. The v0.14.2 tag and published GitHub release were verified; it contains the performance series through #156, not these four API proposals.
+#158 is merged, and #161 was incorporated through #162 (verified in main at `0d0536a`). #159 and #160 were rebased onto that main and updated for the maintainer's December 4 review. #159 now supplies default file resolution and documents callback scope; its three focused parser-host tests pass. #160 now documents upgrade effects, explicit limit actions, and MIME matching under Unreleased / Changed. CI is rerunning. The small audit documentation follow-up is [#163](https://github.com/zentinelproxy/zentinel-modsec/pull/163).
 
 | PR | Change |
 |---|---|
-| [#158](https://github.com/zentinelproxy/zentinel-modsec/pull/158) | Accept byte-oriented request and response headers using the existing byte representation. |
+| [#158](https://github.com/zentinelproxy/zentinel-modsec/pull/158) | Accept byte-oriented request and response headers using the existing byte representation. Merged as `99ed816`. |
 | [#159](https://github.com/zentinelproxy/zentinel-modsec/pull/159) | Let embedding applications resolve rule files and handle unknown directives through parser callbacks. |
 | [#160](https://github.com/zentinelproxy/zentinel-modsec/pull/160) | Enforce configured body limits, access, and response MIME policy; expose data-error variables. |
-| [#161](https://github.com/zentinelproxy/zentinel-modsec/pull/161) | Expose transaction audit mode and ordered part selection to embedding log writers. |
+| [#161](https://github.com/zentinelproxy/zentinel-modsec/pull/161) | Expose transaction audit mode and ordered part selection to embedding log writers. Incorporated through #162 as `0f2b9b3`; original PR closed. |
 
 Each branch passed focused tests, all-target tests, doc tests, formatting, and the release-mode pinned CRS gate (5,060/5,184 passing, 41 skipped). Local strict Clippy with Rust 1.94.1 reports the existing `nonminimal_bool` expression at `src/libinjection/sqli.rs:862`, unchanged from main. These are prerequisites for an embedding migration, not a claim that the full adapter migration is complete.
 
