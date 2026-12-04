@@ -63,7 +63,7 @@ The full OWASP CRS benchmark comes first. The results for upstream 0.6.0 and the
 
 ## Embedding API proposals
 
-#158 is merged, and #161 was incorporated through #162 (verified in main at `0d0536a`). #159 and #160 were rebased onto that main and updated for the maintainer's December 4 review. #159 now supplies default file resolution and documents callback scope; its three focused parser-host tests pass. #160 now documents upgrade effects, explicit limit actions, and MIME matching under Unreleased / Changed. CI is rerunning. The small audit documentation follow-up is [#163](https://github.com/zentinelproxy/zentinel-modsec/pull/163).
+#158 is merged, and #161 was incorporated through #162 (verified in main at `0d0536a`). #159 and #160 were rebased onto that main and updated for the maintainer's December 4 review. #159 now supplies default file resolution and documents callback scope; its three focused parser-host tests pass. #160 now documents upgrade effects, explicit limit actions, and MIME matching under Unreleased / Changed. All four CI checks now pass on the revised #159 and #160 and on #163; all three are conflict-free and awaiting review. The small audit documentation follow-up is [#163](https://github.com/zentinelproxy/zentinel-modsec/pull/163).
 
 | PR | Change |
 |---|---|
